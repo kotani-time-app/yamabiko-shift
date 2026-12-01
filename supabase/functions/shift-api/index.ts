@@ -66,7 +66,7 @@ function staffShape(st: any, reqs: any[], admin = false) {
     months[r.month] = { ...(r.data ?? {}), submittedAt: r.submitted_at, firstSubmittedAt: r.first_submitted_at };
   }
   const base: Record<string, unknown> = { name: st.name, stores: st.store ? [st.store] : [], defTime: st.def_time, remindMin: st.remind_min ?? null, empType: st.emp_type ?? null, months };
-  if (admin) { base.support = st.support_stores ?? []; base.ktId = st.kt_staff_id ?? null; }   // 店長だけに返す
+  if (admin) { base.support = st.support_stores ?? []; base.ktId = st.kt_staff_id ?? null; base.lateOff = !!st.late_notify_off; }   // 店長だけに返す
   return base;
 }
 
@@ -219,11 +219,14 @@ async function runLateAlerts(now: number) {
   if (!cfg?.kt_url) return { late: 0 };
   const { rows } = await ktCall("noClockIn", { from: new Date(now - 20 * 60000).toISOString(), to: new Date(now - 60000).toISOString() });
   if (!rows?.length) return { late: 0 };
-  const { data: staff } = await sb.from("shift_staff").select("id,name,nickname,kt_staff_id,is_manager");
+  const { data: staff } = await sb.from("shift_staff").select("id,name,nickname,kt_staff_id,is_manager,late_notify_off");
+  // 「遅刻のLINE通知をしない」スタッフは、kotani_staff_id で一覧から除く（遅刻判定・給料計算はKOTANI TIME側のまま）
+  const offKt = new Set((staff ?? []).filter((s) => s.late_notify_off && s.kt_staff_id).map((s) => s.kt_staff_id));
+  const targets = (rows as any[]).filter((r) => !offKt.has(r.kotani_staff_id));
   const byKt = new Map((staff ?? []).filter((s) => s.kt_staff_id).map((s) => [s.kt_staff_id, s]));
   const admins = new Set<string>([...(staff ?? []).filter((s) => s.is_manager).map((s) => s.id), ...(cfg.owner_id ? [cfg.owner_id] : [])]);
   const lines: string[] = [];
-  for (const r of rows) {
+  for (const r of targets) {
     const st = byKt.get(r.kotani_staff_id); if (!st) continue;
     const startJ = new Date(Date.parse(r.start_at) + 9 * 3600e3).toISOString().slice(11, 16);
     if (!(await claimAlert("late", st.id, `${r.work_date} ${startJ}`))) continue;
@@ -555,6 +558,16 @@ Deno.serve(async (req) => {
         const uids = Array.isArray(body.uids) ? body.uids.map(String).slice(0, 500) : [];
         if (!uids.length) throw new HttpError(400, "no_uids");
         const { error } = await sb.from("shift_staff").update({ remind_min: min }).in("id", uids);
+        if (error) throw error;
+        return json({ ok: true });
+      }
+
+      case "setLateOff": {
+        // 遅刻のLINE通知をしないスタッフを選ぶ（保存はシフトアプリ側）
+        needAdmin();
+        const uids = Array.isArray(body.uids) ? body.uids.map(String).slice(0, 500) : [];
+        if (!uids.length) throw new HttpError(400, "no_uids");
+        const { error } = await sb.from("shift_staff").update({ late_notify_off: !!body.off }).in("id", uids);
         if (error) throw error;
         return json({ ok: true });
       }

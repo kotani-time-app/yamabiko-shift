@@ -341,6 +341,11 @@ details.sd summary::-webkit-details-marker{display:none}
       <div id="remindList"></div>
     </div>
     <div class="card">
+      <h2>遅刻のLINE通知</h2>
+      <div class="muted" style="margin-bottom:6px">出勤時刻を過ぎても出勤の打刻がないとき、本人とオーナー・店長にLINEでお知らせします。チェックを入れた人には送りません（社員・店長本人など）。止まるのはLINEの通知だけで、勤怠システムの遅刻の記録や給料の計算（精勤手当など）は変わりません。</div>
+      <div id="lateOffList"></div>
+    </div>
+    <div class="card">
       <h2>社員の労働時間の計算</h2>
       <div class="muted" style="margin-bottom:8px">勤怠給料システムで「社員」になっている人に、その月の予定労働時間と残業になる時間を表示します（本人のシフト表・シフト作成のスタッフ別カレンダー）。休憩は法定の最低限（6時間超45分・8時間超60分）を引いて計算します。</div>
       <div class="row" style="margin-bottom:8px"><span style="min-width:9em">週の法定労働時間</span><select id="lbWeekly" class="ktsel"><option value="44">44時間（特例：常時10人未満の飲食店）</option><option value="40">40時間</option></select></div>
@@ -380,7 +385,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-11-25i</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-01a</div>
   </section>
 </main>
 
@@ -1013,7 +1018,20 @@ details.sd summary::-webkit-details-marker{display:none}
     $('#remindList').innerHTML = ppl.length ? ppl.map(p=>`<div class="mgr"><span><b>${esc(nick(p))}</b> <span style="font-size:13px">${homeStores(p,'').map(storeSpan).join('')}</span></span>
       <select class="ktsel" data-remind="${esc(p.id)}">${REMIND_OPTS.map(([v,l])=>`<option value="${v}" ${String(p.remindMin||'')===v?'selected':''}>${l}</option>`).join('')}</select></div>`).join('')
       : '<div class="empty">まだ誰も登録していません</div>';
+    renderLateOffList();
   }
+  function renderLateOffList(){
+    const ppl=people();
+    $('#lateOffList').innerHTML = ppl.length ? ppl.map(p=>`<label class="mgr" style="cursor:pointer"><span><b>${esc(nick(p))}</b> <span style="font-size:13px">${homeStores(p,'').map(storeSpan).join('')}</span>${isEmp(p)?' <span class="muted" style="font-size:12px">社員</span>':''}${!p.ktId?' <span class="muted" style="font-size:12px">（勤怠と未紐付け）</span>':''}</span>
+      <span style="white-space:nowrap;font-size:14px"><input type="checkbox" data-lateoff="${esc(p.id)}" ${p.lateOff?'checked':''}> 通知しない</span></label>`).join('')
+      : '<div class="empty">まだ誰も登録していません</div>';
+  }
+  $('#lateOffList').addEventListener('change',async e=>{
+    const c=e.target.closest('[data-lateoff]'); if(!c) return;
+    const uid=c.dataset.lateoff, off=c.checked, p=S.all.find(x=>x.id===uid);
+    try{ await api('setLateOff',{uids:[uid],off}); if(p) p.data.lateOff=off; toast(off?`${nick(people().find(x=>x.id===uid))}には遅刻の通知を送りません`:`${nick(people().find(x=>x.id===uid))}に遅刻の通知を送ります`); }
+    catch{ c.checked=!off; toast('保存できませんでした'); }
+  });
   async function setRemindFor(uids,v){
     const min=v?Number(v):null;
     try{ await api('setRemindFor',{uids,min}); for(const id of uids){ const p=S.all.find(x=>x.id===id); if(p) p.data.remindMin=min; }
