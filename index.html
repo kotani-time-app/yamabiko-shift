@@ -385,7 +385,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-01a</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-01b</div>
   </section>
 </main>
 
@@ -411,11 +411,12 @@ details.sd summary::-webkit-details-marker{display:none}
   const S = {
     db:null, uid:null, admin:false, canWrite:true,
     settings:{...DEFAULTS}, mine:null, all:[], sched:{}, schedExists:{}, pub:{}, view:'submit',
-    month: nextMonth(), listMonth: nextMonth(), pubMonth: nextMonth(), storeFilter:'', pubStore:'mine', selDay:1,
+    month: nextMonth(), listMonth: nextMonth(), pubMonth: thisMonth(), storeFilter:'', pubStore:'mine', selDay:1,
     draft:null, dirty:false, loaded:{settings:false, mine:false}, subs:{}
   };
 
   // ---------- helpers ----------
+  function thisMonth(){ return ym(new Date(Date.now()-8*3600e3)); }   // シフト表は今月から（朝8時までは前日扱い）
   function nextMonth(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+1); return ym(d); }
   function ym(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
   function shift(m,n){ const [y,mo]=m.split('-').map(Number); return ym(new Date(y,mo-1+n,1)); }
