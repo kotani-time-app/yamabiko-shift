@@ -189,6 +189,9 @@ details.sd summary::-webkit-details-marker{display:none}
 /* published view */
 .pday{padding:8px 0;border-bottom:1px solid var(--line)}
 .pday:last-child{border:0}
+.pday.today{background:#fff3e6;border:2px solid #e07a3f;border-radius:12px;padding:8px 10px;margin:6px -10px}
+.todaytag{display:inline-block;background:#e07a3f;color:#fff;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px}
+.pcd.today{border:2px solid #e07a3f;background:#fff3e6}
 .pday .dh{font-weight:700;font-size:14px}
 .pday .dh.sat{color:var(--sat)} .pday .dh.sun{color:var(--sun)}
 .pline{display:flex;justify-content:space-between;font-size:14px;padding:2px 0 2px 10px}
@@ -385,7 +388,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-01b</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-02a</div>
   </section>
 </main>
 
@@ -417,6 +420,8 @@ details.sd summary::-webkit-details-marker{display:none}
 
   // ---------- helpers ----------
   function thisMonth(){ return ym(new Date(Date.now()-8*3600e3)); }   // シフト表は今月から（朝8時までは前日扱い）
+  // 今日（朝8時切り替え）がその月なら日付を返す
+  function todayIn(m){ const t=new Date(Date.now()-8*3600e3); return ym(t)===m ? t.getDate() : null; }
   function nextMonth(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+1); return ym(d); }
   function ym(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
   function shift(m,n){ const [y,mo]=m.split('-').map(Number); return ym(new Date(y,mo-1+n,1)); }
@@ -493,7 +498,7 @@ details.sd summary::-webkit-details-marker{display:none}
       else if(mode==='final') inner=`<span class="tbd">未定</span>${ghost}`;
       else inner = ghost || (k==='off'?'<span class="rest" style="color:var(--off)">×</span>':'');
       const ch=changeFn?changeFn(d):null;
-      h+=`<div ${mode==='draft'?`data-pd="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
+      h+=`<div ${mode==='draft'?`data-pd="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)} ${todayIn(m)===d?'today':''}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
     }
     h+='</div>';
     const hrs=Math.round(mins/60*100)/100;
@@ -511,6 +516,7 @@ details.sd summary::-webkit-details-marker{display:none}
     $('#saveBar').classList.toggle('hide',v!=='submit' || !S.ready);
     if(S.ready && v==='list'){ loadAdmin(S.listMonth); loadLateness(); }
     if(S.ready && v==='settings'){ loadAdmin(S.listMonth); loadRemind(); loadKt(); renderRemindList(); }
+    if(v==='shift') S.pubScrolled=null;
     if(S.ready && v==='shift') loadPub(S.pubMonth);
     render();
   }
@@ -1151,11 +1157,20 @@ details.sd summary::-webkit-details-marker{display:none}
       const away=list.filter(x=>x.store!==S.pubStore && x.home===S.pubStore);   // この店舗在籍で、他店へ応援に行く人
       const nm=x=>esc((S.settings.nicknames||{})[x.uid]||x.name);
       const row=(x,tag)=>`<div class="pline ${x.uid===S.uid?'mine':''}"><span>${nm(x)}${tag}</span><span>${lab(x.s)}〜${lab(x.e)}</span></div>`;
-      h+=`<div class="pday"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}</div>${
+      const isToday=todayIn(m)===d;
+      h+=`<div class="pday ${isToday?'today':''}"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}${isToday?' <span class="todaytag">今日</span>':''}</div>${
         here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):'<div class="pline muted">なし</div>'}${
         away.length?`<div class="awayhd">他店へ応援</div>`+away.map(x=>row(x,` <small class="awaytag">→ ${storeSpan(x.store)}</small>`)).join(''):''}</div>`;
     }
     $('#pBody').innerHTML=`<div class="chips" style="margin-bottom:12px">${chips}</div><div class="card">${h||'<div class="empty">この月の出勤はありません</div>'}</div>`;
+    scrollToToday();
+  }
+  // 開いたとき（タブ・店舗・月を切り替えたとき）だけ今日の位置までスクロールする。30秒ごとの更新では動かさない
+  function scrollToToday(){
+    const key=S.pubMonth+'|'+S.pubStore, el=$('#pBody .pday.today');
+    if(!el || S.pubScrolled===key) return;
+    S.pubScrolled=key;
+    requestAnimationFrame(()=>{ const y=el.getBoundingClientRect().top+window.scrollY-(document.querySelector('header')?.offsetHeight||0)-70; window.scrollTo({top:Math.max(0,y),behavior:'smooth'}); });
   }
 
   // ---------- 設定 ----------
