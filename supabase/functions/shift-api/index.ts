@@ -150,17 +150,26 @@ export function plannedOf(segs: { s: string; e: string }[]) {
   const end = v.reduce((a, g) => (toMin(g.e) > toMin(a) ? g.e : a), v[0].e);
   return { work: Math.max(0, span - brk), brk, start: v[0].s, end };
 }
-// その月の「各スタッフ・各日の最初の開始時刻」を勤怠側へ送る（紐付け済みのスタッフのみ）
+// その月の「各スタッフ・各日の最初の開始時刻」を勤怠側へ送る（紐付け済みのスタッフのみ）。
+// 送るのは公開済みのシフト（shift_published。スタッフが見ているシフト表と同じ）。作成中のシフト（shift_schedule）は送らない。
+// 公開していない月・店舗の分は送らないので、勤怠側からも消える
 async function syncStarts(month: string) {
-  const [{ data: sched }, { data: staff }] = await Promise.all([
-    sb.from("shift_schedule").select("days").eq("month", month).maybeSingle(),
+  const [{ data: pub }, { data: staff }] = await Promise.all([
+    sb.from("shift_published").select("days").eq("month", month).maybeSingle(),
     sb.from("shift_staff").select("id,kt_staff_id").not("kt_staff_id", "is", null),
   ]);
   const kt = new Map((staff ?? []).map((s) => [s.id, s.kt_staff_id]));
   const rows: unknown[] = [];
-  for (const [d, m] of Object.entries((sched?.days ?? {}) as Record<string, Record<string, unknown>>)) {
-    for (const [uid, v] of Object.entries(m)) {
-      const ktId = kt.get(uid); if (!ktId || !Array.isArray(v) || !v.length) continue;
+  for (const [d, list] of Object.entries((pub?.days ?? {}) as Record<string, any[]>)) {
+    // 公開済みは 1 日ごとに [{ uid, store, s, e }]。スタッフごとにまとめる
+    const byUid = new Map<string, { store: string; s: string; e: string }[]>();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (!x?.uid || !TIME_RE.test(x.s ?? "") || !TIME_RE.test(x.e ?? "")) continue;
+      if (!byUid.has(x.uid)) byUid.set(x.uid, []);
+      byUid.get(x.uid)!.push({ store: x.store, s: x.s, e: x.e });
+    }
+    for (const [uid, v] of byUid) {
+      const ktId = kt.get(uid); if (!ktId || !v.length) continue;
       const first = [...v].sort((a: any, b: any) => a.s.localeCompare(b.s))[0] as any;
       const pl = plannedOf(v as any[]);
       const date = `${month}-${String(d).padStart(2, "0")}`;
@@ -383,7 +392,7 @@ Deno.serve(async (req) => {
         if (pubRow) {   // 公開後の変更は、誰がいつ変えたかを残す
           await sb.rpc("shift_mark_change", { p_month: month, p_day: String(day), p_uid: target, p_info: { by: uid, name: meRow?.nickname || meRow?.name || "店長", at: new Date().toISOString() } });
         }
-        background(syncStarts(month));
+        // 勤怠（KOTANI TIME）へは送らない。送るのは公開したとき（公開済みのシフトだけを送る）
         return json({ ok: true, updatedAt: new Date().toISOString() });
       }
 
@@ -440,6 +449,7 @@ Deno.serve(async (req) => {
           const { error } = await sb.from("shift_published").delete().eq("month", month);
           if (error) throw error;
           await sb.from("shift_schedule").update({ changes: {} }).eq("month", month);
+          background(syncStarts(month));   // 公開を取り消した分は勤怠側からも消す
           return json({ ok: true, published: null });
         }
         const days: Record<string, any[]> = {};
@@ -456,6 +466,7 @@ Deno.serve(async (req) => {
         }
         const { data: row, error } = await sb.from("shift_published").update({ days, offs, stores }).eq("month", month).select("*").single();
         if (error) throw error;
+        background(syncStarts(month));   // 公開を取り消した店舗の分は勤怠側からも消す
         return json({ ok: true, published: pubShape(row) });
       }
 
@@ -513,14 +524,14 @@ Deno.serve(async (req) => {
         if (ktId) { try { empType = ((await ktCall("staff")).staff ?? []).find((k: any) => k.id === ktId)?.employment_type ?? null; } catch { /* 取れなくても紐付けは続ける */ } }
         const { error } = await sb.from("shift_staff").update({ kt_staff_id: ktId, emp_type: empType }).eq("id", String(body.uid ?? ""));
         if (error) throw error;
-        const { data: months } = await sb.from("shift_schedule").select("month").order("month", { ascending: false }).limit(3);
+        const { data: months } = await sb.from("shift_published").select("month").order("month", { ascending: false }).limit(3);
         background(Promise.all((months ?? []).map((m) => syncStarts(m.month))));
         return json({ ok: true });
       }
 
       case "lateness": {
         needAdmin(); needMonth();
-        await syncStarts(month);   // 最新のシフトで判定する
+        await syncStarts(month);   // 公開済みの最新のシフトで判定する
         const kt = await ktCall("lateness", { month });
         const { data: staff } = await sb.from("shift_staff").select("id,kt_staff_id");
         const byKt = new Map((staff ?? []).filter((s) => s.kt_staff_id).map((s) => [s.kt_staff_id, s.id]));
