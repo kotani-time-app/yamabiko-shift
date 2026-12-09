@@ -354,8 +354,9 @@ details.sd summary::-webkit-details-marker{display:none}
     </div>
     <div class="card">
       <h2>休業日</h2>
-      <div class="muted" style="margin-bottom:8px">全店舗お休みの日です。スタッフは「希望を出す」でこの日を選べなくなり、シフト表には「休業日」と出ます（すでに出ている希望は自動で外れます）。</div>
+      <div class="muted" style="margin-bottom:8px">店舗を選んで休みの日を登録します。その店舗に所属するスタッフは「希望を出す」でこの日を選べなくなり、その店舗のシフト表には「休業日」と出ます（すでに出ている希望は自動で外れます）。</div>
       <div id="closedList"></div>
+      <div class="row" style="margin-top:8px;gap:8px"><select id="closedStore" class="ktsel"></select></div>
       <div class="row" style="margin-top:8px;gap:8px"><input type="date" id="closedFrom"> 〜 <input type="date" id="closedTo"></div>
       <div class="muted" style="font-size:12px;margin:4px 0 8px">1日だけなら右側は空けたままで大丈夫です</div>
       <button class="btn small" id="closedAdd">休業日を追加</button>
@@ -400,7 +401,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-09b</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-09c</div>
   </section>
 </main>
 
@@ -433,8 +434,17 @@ details.sd summary::-webkit-details-marker{display:none}
   // ---------- helpers ----------
   function thisMonth(){ return ym(new Date(Date.now()-8*3600e3)); }   // シフト表は今月から（朝8時までは前日扱い）
   // 休業日（全店舗）。設定の closed に 'YYYY-MM-DD' で保存
-  const isClosed=(m,d)=>(S.settings.closed||[]).includes(`${m}-${String(d).padStart(2,'0')}`);
-  const closedIn=m=>{ let c=0; for(let d=1;d<=daysIn(m);d++) if(isClosed(m,d)) c++; return c; };
+  // 休業日。設定の closed に 'YYYY-MM-DD'（全店舗）または 'YYYY-MM-DD@店舗名'（その店舗だけ）で保存
+  // store を渡すとその店舗が休みか、渡さない（'all'）と全店舗が休みかを返す
+  function isClosed(m,d,store){
+    const list=S.settings.closed||[], key=`${m}-${String(d).padStart(2,'0')}`;
+    if(list.includes(key)) return true;
+    if(store && store!=='all') return list.includes(`${key}@${store}`);
+    const st=S.settings.stores||[]; return st.length>0 && st.every(x=>list.includes(`${key}@${x}`));
+  }
+  const closedStores=(m,d)=>{ const key=`${m}-${String(d).padStart(2,'0')}`, list=S.settings.closed||[];
+    return list.includes(key) ? [...(S.settings.stores||[])] : (S.settings.stores||[]).filter(x=>list.includes(`${key}@${x}`)); };
+  const closedIn=(m,store)=>{ let c=0; for(let d=1;d<=daysIn(m);d++) if(isClosed(m,d,store)) c++; return c; };
   // 今日（朝8時切り替え）がその月なら日付を返す
   function todayIn(m){ const t=new Date(Date.now()-8*3600e3); return ym(t)===m ? t.getDate() : null; }
   function nextMonth(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+1); return ym(d); }
@@ -500,7 +510,8 @@ details.sd summary::-webkit-details-marker{display:none}
     return `<button class="chip ${on?'on':''}" data-s="${esc(v)}" ${extra} ${isStore?`style="--sc:${storeColor(v)}"`:''}>${esc(l)}</button>`; }
   function shortStore(s){ return s.length<=3 ? s : s.slice(-2); }
   // スタッフ1人分の月カレンダー。mode: 'final'（公開済み）/'draft'（作成中）
-  function personCal(m, segFn, wishFn, offFn, mode, changeFn){
+  function personCal(m, segFn, wishFn, offFn, mode, changeFn, closedFn){
+    closedFn = closedFn || (d=>isClosed(m,d));
     const n=daysIn(m); let h='<div class="pc">'+WD.map((w,i)=>`<div class="wh ${i===6?'sat':i===0?'sun':''}">${w}</div>`).join('')+'<div></div>'.repeat(wd(m,1));
     let days=0, mins=0;
     for(let d=1; d<=n; d++){
@@ -509,7 +520,7 @@ details.sd summary::-webkit-details-marker{display:none}
       let inner='';
       if(segs.length){ days++; for(const g of segs){ mins+=toMin(g.e)-toMin(g.s);
         inner+=`<span class="st" style="color:${storeColor(g.store)}">${esc(shortStore(g.store))}</span><span class="tm">${labShort(g.s)}-${labShort(g.e)}</span>`; } }
-      else if(isClosed(m,d)) inner=`<span class="rest">休業</span>`;
+      else if(closedFn(d)) inner=`<span class="rest">休業</span>`;
       else if(offFn(d)) inner=`<span class="rest">休</span>${ghost}`;
       else if(mode==='final') inner=`<span class="tbd">未定</span>${ghost}`;
       else inner = ghost || (k==='off'?'<span class="rest" style="color:var(--off)">×</span>':'');
@@ -553,7 +564,7 @@ details.sd summary::-webkit-details-marker{display:none}
     S.draft.stores = (me?.stores || md?.stores || []).filter(s=>(S.settings.stores||[]).includes(s)).slice(0,1);
     S.draft.name = me?.name || '';
     S.draft.defTime = md?.defTime || me?.defTime || null;
-    for(const d of Object.keys(S.draft.days||{})) if(isClosed(S.month,Number(d))) delete S.draft.days[d];
+    for(const d of Object.keys(S.draft.days||{})) if(isClosed(S.month,Number(d),S.draft.stores[0])) delete S.draft.days[d];
     S.dirty=false;
   }
   function fallbackTime(){ const ts=times(); return `${ts[Math.floor(ts.length*0.5)]||ts[0]}-${ts[ts.length-1]}`; }
@@ -590,7 +601,7 @@ details.sd summary::-webkit-details-marker{display:none}
     const ts=times(); const n=daysIn(m); let h='';
     for(let d=1; d<=n; d++){
       const w=wd(m,d);
-      if(isClosed(m,d)){ delete S.draft.days[d]; h+=`<div class="day closed ${dcls(m,d)}"><div class="d">${mNum(m)}/${d}<small>${WD[w]}</small></div><div class="closedmsg">休業日（全店舗お休み）</div></div>`; continue; }
+      if(isClosed(m,d,S.draft.stores[0])){ delete S.draft.days[d]; const cs=closedStores(m,d); h+=`<div class="day closed ${dcls(m,d)}"><div class="d">${mNum(m)}/${d}<small>${WD[w]}</small></div><div class="closedmsg">休業日（${cs.length===(S.settings.stores||[]).length?'全店舗':cs.join('・')}お休み）</div></div>`; continue; }
       const v=S.draft.days[d]||''; const k=kind(v);
       const [a,b] = (k==='time'? v : defTime()).split('-');
       h+=`<div class="day ${dcls(m,d)}" data-d="${d}">
@@ -612,7 +623,7 @@ details.sd summary::-webkit-details-marker{display:none}
       : 'どれか1日の時間を選ぶと、それが基本の時間になり、他の「時間指定」の日にも反映されます。';
     $$('.bulk button').forEach(b=>b.disabled=dis);
     const filled=Object.keys(S.draft.days).length;
-    $('#saveInfo').textContent = !S.canWrite ? '閲覧のみの権限です' : !st.can ? '変更できません' : `${filled}/${n-closedIn(m)}日 入力済み${S.dirty?'・未保存':''}${st.late?'・提出後は変更不可':''}`;
+    $('#saveInfo').textContent = !S.canWrite ? '閲覧のみの権限です' : !st.can ? '変更できません' : `${filled}/${n-closedIn(m,S.draft.stores[0])}日 入力済み${S.dirty?'・未保存':''}${st.late?'・提出後は変更不可':''}`;
     $('#saveBtn').disabled = dis;
     $('#saveBtn').textContent = S.proxy ? (md?.submittedAt?'店長として変更を保存':'店長として代わりに提出') : S.confirmLate ? 'もう一度押して確定' : md?.submittedAt ? '変更を保存' : '提出する';
   }
@@ -642,7 +653,7 @@ details.sd summary::-webkit-details-marker{display:none}
   }
   $('#defS').addEventListener('change',onDefChange); $('#defE').addEventListener('change',onDefChange);
   $('.bulk').addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b)return; const k=b.dataset.bulk; const n=daysIn(S.month);
-    if(k==='clear') S.draft.days={}; else for(let d=1;d<=n;d++) if(!S.draft.days[d] && !isClosed(S.month,d)) S.draft.days[d]= k==='time'? defTime() : k;
+    if(k==='clear') S.draft.days={}; else for(let d=1;d<=n;d++) if(!S.draft.days[d] && !isClosed(S.month,d,S.draft.stores[0])) S.draft.days[d]= k==='time'? defTime() : k;
     S.dirty=true; renderSubmit(); });
   $('#myNote').addEventListener('input',e=>{ S.draft.note=e.target.value; S.dirty=true; });
   $('#myName').addEventListener('input',e=>{ S.draft.name=e.target.value; S.dirty=true; });
@@ -806,7 +817,7 @@ details.sd summary::-webkit-details-marker{display:none}
       const avail=ppl.filter(p=>inStoreM(p)&&['any','time'].includes(kind(wishOf(p,m,d)))).length;
       const sup=S.storeFilter==='all'?0:ppl.filter(p=>isSupport(p,m)&&['any','time'].includes(kind(wishOf(p,m,d)))&&!segsOf(m,d,p.id).length).length;
       const w=wd(m,d); const lv=work===0?(avail?'l1':''):work<=1?'l2':'l3';
-      c+=`<button data-d="${d}" class="${lv} ${dcls(m,d)} ${d===S.selDay?'sel':''}"><span class="hd"><span class="n">${d}</span><span class="a">${isClosed(m,d)?'休業':`可${avail}${sup?`<b class="supn">+${sup}</b>`:''}`}</span></span>${ents.map(x=>`<span class="pp">${S.storeFilter==='all'?`<i class="dot" style="background:${storeColor(x.store)}"></i>`:''}${esc(x.name)}</span><span class="tt">${labShort(x.s)}-${labShort(x.e)}</span>`).join('')}</button>`;
+      c+=`<button data-d="${d}" class="${lv} ${dcls(m,d)} ${d===S.selDay?'sel':''}"><span class="hd"><span class="n">${d}</span><span class="a">${isClosed(m,d,S.storeFilter)?'休業':`可${avail}${sup?`<b class="supn">+${sup}</b>`:''}`}</span></span>${ents.map(x=>`<span class="pp">${S.storeFilter==='all'?`<i class="dot" style="background:${storeColor(x.store)}"></i>`:''}${esc(x.name)}</span><span class="tt">${labShort(x.s)}-${labShort(x.e)}</span>`).join('')}</button>`;
     }
     $('#cal').innerHTML=c;
     $('#storeKey').innerHTML = S.storeFilter==='all' ? stores.map(s=>`<span><i class="dot" style="background:${storeColor(s)}"></i>${esc(s)}</span>`).join('') : '';
@@ -816,7 +827,7 @@ details.sd summary::-webkit-details-marker{display:none}
     const mine=ppl.filter(inStoreM); const sub=mine.filter(p=>p.months?.[m]?.submittedAt);
     $('#subCount').textContent = mine.length?`${sub.length}/${mine.length}人`:'';
     $('#staffList').innerHTML = mine.length ? mine.map(p=>{ const md=p.months?.[m];
-      const mini = personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft');
+      const mini = personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]));
       const late = md?.firstSubmittedAt && new Date(md.firstSubmittedAt) > deadlineDate(m);
       return `<details class="sd" data-sd="${esc(p.id)}" ${S.openStaff?.has(p.id)?'open':''}><summary><div class="staff"><div><b>${esc(nick(p))}</b> <span style="font-size:13px">${homeStores(p,m).map(storeSpan).join('・')}</span>${statsHtml(p,m)}${md?.note?`<div class="muted">📝 ${esc(md.note)}</div>`:''}${md?.editedAt?`<div class="muted">✎ ${esc(editorName(md.editedBy))}が${new Date(md.editedAt).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})}に編集</div>`:''}</div>
       ${md?`<span class="badge ${late?'warn':'ok'}">${late?'締切後':'提出済'} ${new Date(md.submittedAt).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})} ▾</span>`:'<span class="badge">未提出 ▾</span>'}</div></summary>${mini}<button class="btn small" data-proxy="${esc(p.id)}" style="margin:2px 0 10px">✎ ${md?'この人の希望を編集する':'この人の希望を代わりに入力する'}</button></details>`; }).join('')
@@ -889,7 +900,7 @@ details.sd summary::-webkit-details-marker{display:none}
       body+=`<div class="sechead">${title}（${g.length}）</div>`+g.map(p=>personRow(p,m,d,false)).join('');
     }
     $('#dayDetail').innerHTML=`<h3><span style="color:${dcls(m,d)==='sun'?'var(--sun)':w===6?'var(--sat)':'inherit'}">${mNum(m)}月${d}日（${WD[w]}）${holiday(m,d)?`<small style="font-size:13px;margin-left:6px">${holiday(m,d)}</small>`:''}</span><span class="badge ok">出勤 ${workN}人</span></h3>
-      ${isClosed(m,d)?'<div class="notice" style="margin:6px 0">休業日です（スタッフはこの日の希望を出せません）</div>':''}
+      ${(()=>{ const cs=closedStores(m,d); return cs.length?`<div class="notice" style="margin:6px 0">休業日：${cs.length===(S.settings.stores||[]).length?'全店舗':cs.map(storeSpan).join('・')}（その店舗のスタッフはこの日の希望を出せません）</div>`:''; })()}
       <div class="muted">この日に出勤できる希望を出している人と、出勤が決まった人を表示しています${S.storeFilter==='all'?'':'（応援可能スタッフは紫）'}。</div>
       ${body||'<div class="empty" style="padding:14px">この日に出勤できる希望を出している人はいません</div>'}
       <div class="searchbox">
@@ -1006,7 +1017,7 @@ details.sd summary::-webkit-details-marker{display:none}
         ${statsHtml(p,m)}
         ${md?.note?`<div class="muted">📝 ${esc(md.note)}</div>`:''}${md?.editedAt?`<div class="muted">✎ ${esc(editorName(md.editedBy))}が${md2(md.editedAt)}に編集</div>`:''}</div>
       <button class="dlgx" data-close aria-label="閉じる">✕</button></div>
-      ${personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft')}
+      ${personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]))}
       ${isEmp(p)?laborBox(m, d=>segsOf(m,d,p.id)):''}
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn small" data-proxy="${esc(p.id)}">✎ ${md?'この人の希望を編集する':'この人の希望を代わりに入力する'}</button><button class="btn small" data-close style="margin-left:auto">閉じる</button></div>`;
   }
@@ -1182,7 +1193,7 @@ details.sd summary::-webkit-details-marker{display:none}
     if(S.pubStore==='mine'){
       const md=S.mine?.months?.[m];
       const chg=d=>pub.changes?.[d]?.[S.uid]||null;
-      let cal=personCal(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid), d=>md?.days?.[d], d=>(pub.offs?.[d]||[]).includes(S.uid), 'final', chg);
+      let cal=personCal(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid), d=>md?.days?.[d], d=>(pub.offs?.[d]||[]).includes(S.uid), 'final', chg, d=>isClosed(m,d,(S.mine?.stores||[])[0]));
       const chList=[]; for(let d=1;d<=n;d++){ const c=chg(d); if(c) chList.push(`<li>${dateLabel(m,d)}：${esc(c.name||'店長')}が${new Date(c.at).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})}に変更</li>`); }
       if(chList.length) cal+=`<div class="chgbox"><b>✎ 公開後に変更があった日</b><ul>${chList.join('')}</ul></div>`;
       if(isEmp(S.mine)) cal+=laborBox(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid));
@@ -1201,7 +1212,7 @@ details.sd summary::-webkit-details-marker{display:none}
       const row=(x,tag)=>`<div class="pline ${x.uid===S.uid?'mine':''}"><span>${nm(x)}${tag}</span><span>${lab(x.s)}〜${lab(x.e)}</span></div>`;
       const isToday=todayIn(m)===d;
       h+=`<div class="pday ${isToday?'today':''} ${S.pubJump===d?'jumped':''}" data-day="${d}"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}${isToday?' <span class="todaytag">今日</span>':''}</div>${
-        here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):`<div class="pline muted">${isClosed(m,d)?'休業日':'なし'}</div>`}${
+        here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):`<div class="pline muted">${isClosed(m,d,S.pubStore)?'休業日':'なし'}</div>`}${
         away.length?`<div class="awayhd">他店へ応援</div>`+away.map(x=>row(x,` <small class="awaytag">→ ${storeSpan(x.store)}</small>`)).join(''):''}</div>`;
     }
     $('#pBody').innerHTML=`<div class="chips" style="margin-bottom:12px">${chips}</div><div class="card">${h||'<div class="empty">この月の出勤はありません</div>'}</div>`;
@@ -1218,18 +1229,25 @@ details.sd summary::-webkit-details-marker{display:none}
   // ---------- 設定 ----------
   let editStores=null;
   function renderClosed(){
-    const list=[...(S.settings.closed||[])].sort(), today=ym(new Date())+'-'+String(new Date().getDate()).padStart(2,'0');
+    const stores=S.settings.stores||[];
+    const sel=$('#closedStore'), cur=sel.value;
+    sel.innerHTML=`<option value="">全店舗</option>`+stores.map(x=>`<option value="${esc(x)}">${esc(x)}だけ</option>`).join('');
+    if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+    const t=new Date(), today=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
     const fmt=x=>{ const [y,mo,d]=x.split('-').map(Number); return `${y}年${mo}月${d}日（${WD[new Date(y,mo-1,d).getDay()]}）`; };
-    $('#closedList').innerHTML = list.length ? list.map(x=>`<div class="mgr"><span ${x<today?'class="muted"':''}>${fmt(x)}</span><button class="btn small" data-rmclosed="${x}">削除</button></div>`).join('') : '<div class="empty">休業日はまだありません</div>';
+    const list=[...(S.settings.closed||[])].sort();
+    $('#closedList').innerHTML = list.length ? list.map(x=>{ const [dt,st]=x.split('@');
+      return `<div class="mgr"><span ${dt<today?'class="muted"':''}>${fmt(dt)}　${st?storeSpan(st):'<b>全店舗</b>'}</span><button class="btn small" data-rmclosed="${esc(x)}">削除</button></div>`; }).join('')
+      : '<div class="empty">休業日はまだありません</div>';
   }
   $('#closedAdd').onclick=()=>{
-    const a=$('#closedFrom').value, b=$('#closedTo').value||a;
+    const a=$('#closedFrom').value, b=$('#closedTo').value||a, st=$('#closedStore').value;
     if(!a){ toast('日付を選んでください'); return; }
     const [x,y]=a<=b?[a,b]:[b,a], add=[];
-    for(let t=new Date(x+'T12:00:00'); t<=new Date(y+'T12:00:00') && add.length<62; t.setDate(t.getDate()+1)) add.push(`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`);
+    for(let t=new Date(x+'T12:00:00'); t<=new Date(y+'T12:00:00') && add.length<62; t.setDate(t.getDate()+1)) add.push(`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`+(st?'@'+st:''));
     const closed=[...new Set([...(S.settings.closed||[]),...add])].sort();
     $('#closedFrom').value=$('#closedTo').value='';
-    saveSettingsDoc({...S.settings, closed}, `休業日を${add.length}日追加しました`);
+    saveSettingsDoc({...S.settings, closed}, `${st||'全店舗'}の休業日を${add.length}日追加しました`);
   };
   $('#closedList').addEventListener('click',e=>{ const b=e.target.closest('[data-rmclosed]'); if(!b) return;
     saveSettingsDoc({...S.settings, closed:(S.settings.closed||[]).filter(x=>x!==b.dataset.rmclosed)}, '休業日を削除しました'); });
