@@ -74,6 +74,13 @@ function pubShape(r: any) {
   return r ? { days: r.days, offs: r.offs, changes: r.changes ?? {}, publishedAt: r.published_at, publishedByName: r.published_by_name ?? null, stores: r.stores ?? {} } : null;
 }
 
+// 休業日（全店舗）の希望は受け付けない
+function dropClosed(month: string, days: Record<string, string>, closed: unknown) {
+  const set = new Set(Array.isArray(closed) ? closed.map(String) : []);
+  for (const d of Object.keys(days)) if (set.has(`${month}-${d.padStart(2, "0")}`)) delete days[d];
+  return days;
+}
+
 function cleanDays(days: unknown) {
   const out: Record<string, string> = {};
   if (!days || typeof days !== "object") return out;
@@ -325,7 +332,7 @@ Deno.serve(async (req) => {
         const { error: e1 } = await sb.from("shift_staff").upsert(
           { id: uid, name, store, def_time: defTime ?? meRow?.def_time ?? null, updated_at: now }, { onConflict: "id" });
         if (e1) throw e1;
-        const data = { days: cleanDays(body.days), note: String(body.note ?? "").slice(0, 400), stores: [store], defTime };
+        const data = { days: dropClosed(month, cleanDays(body.days), settings.data.closed), note: String(body.note ?? "").slice(0, 400), stores: [store], defTime };
         const { error: e2 } = await sb.from("shift_requests").upsert({
           staff_id: uid, month, data, submitted_at: now, first_submitted_at: prev?.first_submitted_at ?? now,
         }, { onConflict: "staff_id,month" });
@@ -470,6 +477,9 @@ Deno.serve(async (req) => {
         if (s.labor && typeof s.labor === "object") {   // 社員の労働時間の計算（週の法定労働時間・1か月単位の変形労働時間制の適用開始月）
           next.labor = { weekly: Number(s.labor.weekly) === 40 ? 40 : 44, henkeiFrom: MONTH_RE.test(s.labor.henkeiFrom ?? "") ? s.labor.henkeiFrom : null };
         }
+        if (Array.isArray(s.closed)) {   // 休業日（全店舗）
+          next.closed = [...new Set(s.closed.map(String).filter((x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x)))].sort().slice(-400);
+        }
         if (s.locked && typeof s.locked === "object") {
           const l: Record<string, boolean> = {};
           for (const [k, v] of Object.entries(s.locked)) if (MONTH_RE.test(k) && v) l[k] = true;
@@ -539,7 +549,7 @@ Deno.serve(async (req) => {
         const defTime = typeof body.defTime === "string" && /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(body.defTime) ? body.defTime : (prev?.data?.defTime ?? null);
         const now = new Date().toISOString();
         if (store && store !== st.store) await sb.from("shift_staff").update({ store, updated_at: now }).eq("id", target);
-        const data = { days: cleanDays(body.days), note: String(body.note ?? "").slice(0, 400), stores: store ? [store] : [], defTime, editedBy: uid, editedByName: meRow?.nickname || meRow?.name || "店長", editedAt: now };
+        const data = { days: dropClosed(month, cleanDays(body.days), settings.data.closed), note: String(body.note ?? "").slice(0, 400), stores: store ? [store] : [], defTime, editedBy: uid, editedByName: meRow?.nickname || meRow?.name || "店長", editedAt: now };
         const { error } = await sb.from("shift_requests").upsert({
           staff_id: target, month, data, submitted_at: prev?.submitted_at ?? now, first_submitted_at: prev?.first_submitted_at ?? now,
         }, { onConflict: "staff_id,month" });
