@@ -191,6 +191,9 @@ details.sd summary::-webkit-details-marker{display:none}
 .pday:last-child{border:0}
 .pday.today{background:#fff3e6;border:2px solid #e07a3f;border-radius:12px;padding:8px 10px;margin:6px -10px}
 .todaytag{display:inline-block;background:#e07a3f;color:#fff;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px}
+.pday.jumped{background:#eef4ff;border:2px solid #3b6fd1;border-radius:12px;padding:8px 10px;margin:6px -10px}
+.pday.today.jumped{background:#fff3e6;border-color:#e07a3f}
+.pcd[data-pf]{cursor:pointer}
 .pcd.today{border:2px solid #e07a3f;background:#fff3e6}
 .pday .dh{font-weight:700;font-size:14px}
 .pday .dh.sat{color:var(--sat)} .pday .dh.sun{color:var(--sun)}
@@ -285,7 +288,6 @@ details.sd summary::-webkit-details-marker{display:none}
     </div>
     <div class="card daydetail" id="dayDetail"></div>
     <dialog id="staffDlg"></dialog>
-    <dialog id="askDlg"></dialog>
     <div class="card">
       <h2>スタッフ別シフト・提出状況 <span class="muted" id="subCount"></span></h2>
       <div class="muted" style="margin-bottom:4px">名前をタップすると、その人の1か月のシフトがカレンダーで見られます。</div>
@@ -388,7 +390,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-02a</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-09a</div>
   </section>
 </main>
 
@@ -498,7 +500,7 @@ details.sd summary::-webkit-details-marker{display:none}
       else if(mode==='final') inner=`<span class="tbd">未定</span>${ghost}`;
       else inner = ghost || (k==='off'?'<span class="rest" style="color:var(--off)">×</span>':'');
       const ch=changeFn?changeFn(d):null;
-      h+=`<div ${mode==='draft'?`data-pd="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)} ${todayIn(m)===d?'today':''}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
+      h+=`<div ${mode==='draft'?`data-pd="${d}"`:mode==='final'?`data-pf="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)} ${todayIn(m)===d?'today':''}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
     }
     h+='</div>';
     const hrs=Math.round(mins/60*100)/100;
@@ -516,7 +518,7 @@ details.sd summary::-webkit-details-marker{display:none}
     $('#saveBar').classList.toggle('hide',v!=='submit' || !S.ready);
     if(S.ready && v==='list'){ loadAdmin(S.listMonth); loadLateness(); }
     if(S.ready && v==='settings'){ loadAdmin(S.listMonth); loadRemind(); loadKt(); renderRemindList(); }
-    if(v==='shift') S.pubScrolled=null;
+    if(v==='shift'){ S.pubScrolled=null; S.pubJump=null; }
     if(S.ready && v==='shift') loadPub(S.pubMonth);
     render();
   }
@@ -1126,9 +1128,31 @@ details.sd summary::-webkit-details-marker{display:none}
   };
 
   // ---------- シフト表（スタッフ向け） ----------
-  $('#pPrev').onclick=()=>{S.pubMonth=shift(S.pubMonth,-1);renderPub();loadPub(S.pubMonth);};
-  $('#pNext').onclick=()=>{S.pubMonth=shift(S.pubMonth,1);renderPub();loadPub(S.pubMonth);};
-  $('#pBody').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;S.pubStore=b.dataset.s;renderPub();});
+  $('#pPrev').onclick=()=>{S.pubJump=null;S.pubMonth=shift(S.pubMonth,-1);renderPub();loadPub(S.pubMonth);};
+  $('#pNext').onclick=()=>{S.pubJump=null;S.pubMonth=shift(S.pubMonth,1);renderPub();loadPub(S.pubMonth);};
+  $('#pBody').addEventListener('click',e=>{
+    const b=e.target.closest('.chip'); if(b){ S.pubJump=null; S.pubStore=b.dataset.s; renderPub(); return; }
+    const c=e.target.closest('[data-pf]'); if(c && S.pubStore==='mine') jumpFromMine(Number(c.dataset.pf));
+  });
+  // 自分のシフトのカレンダーで日付をタップ → その日の店舗ページへ（複数店舗の日は選ぶ）
+  function jumpFromMine(d){
+    const m=S.pubMonth, pub=S.pub[m]; if(!pub) return;
+    const pst=pub.stores||{};
+    const mine=[...new Set((pub.days?.[d]||[]).filter(x=>x.uid===S.uid).sort((a,b)=>a.s.localeCompare(b.s)).map(x=>x.store))].filter(s=>pst[s]);
+    const go=st=>{ S.pubStore=st; S.pubJump=d; S.pubScrolled=null; renderPub(); };
+    if(mine.length===1) return go(mine[0]);
+    if(mine.length>1){
+      const dl=$('#askDlg'), segs=(pub.days?.[d]||[]).filter(x=>x.uid===S.uid);
+      dl.innerHTML=`<b style="font-size:17px">${dateLabel(m,d)}はどの店舗を見ますか？</b>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">${mine.map(st=>`<button class="btn" data-go="${esc(st)}" style="text-align:left">${storeSpan(st)}　${segs.filter(x=>x.store===st).map(x=>`${lab(x.s)}〜${lab(x.e)}`).join('・')}</button>`).join('')}</div>
+        <div class="acts"><button class="btn" data-go="">やめる</button></div>`;
+      dl.onclick=e=>{ const b=e.target.closest('[data-go]'); if(b||e.target===dl){ dl.close(); if(b?.dataset.go) go(b.dataset.go); } };
+      dl.oncancel=null; dl.showModal(); return;
+    }
+    // 出勤のない日は所属店舗（なければ公開済みの最初の店舗）
+    const home=(S.mine?.stores||[])[0], st=pst[home]?home:(S.settings.stores||[]).find(s=>pst[s]);
+    if(st) go(st);
+  }
   function renderPub(){
     const m=S.pubMonth, pub=S.pub[m], n=daysIn(m);
     $('#pLabel').textContent=mLabel(m);
@@ -1158,7 +1182,7 @@ details.sd summary::-webkit-details-marker{display:none}
       const nm=x=>esc((S.settings.nicknames||{})[x.uid]||x.name);
       const row=(x,tag)=>`<div class="pline ${x.uid===S.uid?'mine':''}"><span>${nm(x)}${tag}</span><span>${lab(x.s)}〜${lab(x.e)}</span></div>`;
       const isToday=todayIn(m)===d;
-      h+=`<div class="pday ${isToday?'today':''}"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}${isToday?' <span class="todaytag">今日</span>':''}</div>${
+      h+=`<div class="pday ${isToday?'today':''} ${S.pubJump===d?'jumped':''}" data-day="${d}"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}${isToday?' <span class="todaytag">今日</span>':''}</div>${
         here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):'<div class="pline muted">なし</div>'}${
         away.length?`<div class="awayhd">他店へ応援</div>`+away.map(x=>row(x,` <small class="awaytag">→ ${storeSpan(x.store)}</small>`)).join(''):''}</div>`;
     }
@@ -1167,7 +1191,7 @@ details.sd summary::-webkit-details-marker{display:none}
   }
   // 開いたとき（タブ・店舗・月を切り替えたとき）だけ今日の位置までスクロールする。30秒ごとの更新では動かさない
   function scrollToToday(){
-    const key=S.pubMonth+'|'+S.pubStore, el=$('#pBody .pday.today');
+    const key=S.pubMonth+'|'+S.pubStore, el=$('#pBody .pday.jumped')||$('#pBody .pday.today');
     if(!el || S.pubScrolled===key) return;
     S.pubScrolled=key;
     requestAnimationFrame(()=>{ const y=el.getBoundingClientRect().top+window.scrollY-(document.querySelector('header')?.offsetHeight||0)-70; window.scrollTo({top:Math.max(0,y),behavior:'smooth'}); });
@@ -1271,5 +1295,6 @@ details.sd summary::-webkit-details-marker{display:none}
   boot().catch(e=>{ if(e?.code!=='relogin') status('読み込みに失敗しました。通信状況を確認して、開き直してください。'); });
 })();
 </script>
+<dialog id="askDlg"></dialog>
 </body>
 </html>
