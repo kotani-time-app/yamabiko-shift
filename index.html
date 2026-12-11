@@ -199,6 +199,8 @@ details.sd summary::-webkit-details-marker{display:none}
 .dec.three{grid-template-columns:1fr 1fr 1fr}
 .dec button.on.absent{background:#b23a2e;color:#fff;border-color:#b23a2e}
 .absnote{font-size:13px;color:#b23a2e;background:#fdecea;border-radius:8px;padding:6px 8px;margin-top:6px}
+.pcd.absentday{background:#fde4ec;border-color:#f3a6c0}
+.absbadge{display:inline-block;background:#d6336c;color:#fff;font-weight:700;font-size:12px;border-radius:6px;padding:1px 6px;margin:1px 0}
 .pcd.today{border:2px solid #e07a3f;background:#fff3e6}
 .pday .dh{font-weight:700;font-size:14px}
 .pday .dh.sat{color:var(--sat)} .pday .dh.sun{color:var(--sun)}
@@ -404,7 +406,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11a</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11b</div>
   </section>
 </main>
 
@@ -524,12 +526,12 @@ details.sd summary::-webkit-details-marker{display:none}
       if(segs.length){ days++; for(const g of segs){ mins+=toMin(g.e)-toMin(g.s);
         inner+=`<span class="st" style="color:${storeColor(g.store)}">${esc(shortStore(g.store))}</span><span class="tm">${labShort(g.s)}-${labShort(g.e)}</span>`; } }
       else if(closedFn(d)) inner=`<span class="rest">休業</span>`;
-      else if(offFn(d)==='absent') inner=`<span class="rest" style="color:var(--sun)">欠勤</span>${ghost}`;
+      else if(offFn(d)==='absent') inner=`<span class="absbadge">欠勤</span>${ghost}`;
       else if(offFn(d)) inner=`<span class="rest">休</span>${ghost}`;
       else if(mode==='final') inner=`<span class="tbd">未定</span>${ghost}`;
       else inner = ghost || (k==='off'?'<span class="rest" style="color:var(--off)">×</span>':'');
       const ch=changeFn?changeFn(d):null;
-      h+=`<div ${mode==='draft'?`data-pd="${d}"`:mode==='final'?`data-pf="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)} ${todayIn(m)===d?'today':''}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
+      h+=`<div ${mode==='draft'?`data-pd="${d}"`:mode==='final'?`data-pf="${d}"`:''} class="pcd ${segs.length?'work':''} ${ch?'changed':''} ${dcls(m,d)} ${todayIn(m)===d?'today':''} ${!segs.length&&offFn(d)==='absent'?'absentday':''}"><b>${d}${ch?'<i class="chg">✎</i>':''}</b>${inner}</div>`;
     }
     h+='</div>';
     const hrs=Math.round(mins/60*100)/100;
