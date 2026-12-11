@@ -65,20 +65,36 @@ Deno.serve(async (req) => {
       return json({ ok: true, count: rows.length });
     }
 
+    // シフトアプリで店長が「欠勤」にした日（月ごとに全件入れ替え）。精勤手当の判定に使う
+    if (body.action === "syncAbsences") {
+      if (!MONTH_RE.test(body.month ?? "")) return json({ error: "bad_month" }, 400);
+      const { start, end } = monthRange(body.month);
+      const rows = (Array.isArray(body.rows) ? body.rows : []).filter((r: any) =>
+        UUID_RE.test(r?.kotani_staff_id ?? "") && /^\d{4}-\d{2}-\d{2}$/.test(r?.work_date ?? "") && r.work_date >= start && r.work_date < end)
+        .map((r: any) => ({ kotani_staff_id: r.kotani_staff_id, work_date: r.work_date, store_name: String(r.store_name ?? "").slice(0, 20) || null,
+          start_at: r.start_at && !isNaN(Date.parse(r.start_at)) ? r.start_at : null, marked_by: String(r.marked_by ?? "").slice(0, 30) || null,
+          updated_at: new Date().toISOString() }));
+      const del = await db.from("kt_shift_absences").delete().gte("work_date", start).lt("work_date", end);
+      if (del.error) throw del.error;
+      if (rows.length) { const ins = await db.from("kt_shift_absences").upsert(rows, { onConflict: "kotani_staff_id,work_date" }); if (ins.error) throw ins.error; }
+      return json({ ok: true, count: rows.length });
+    }
+
     if (body.action === "lateness") {
       if (!MONTH_RE.test(body.month ?? "")) return json({ error: "bad_month" }, 400);
       const { start, end } = monthRange(body.month);
       // 打刻は前後に少し広めに取り、勤務日で絞る
       const from = new Date(Date.parse(start + "T08:00:00+09:00")).toISOString();
       const to = new Date(Date.parse(end + "T08:00:00+09:00")).toISOString();
-      const [staffQ, evQ, lateQ, leaveQ, setQ] = await Promise.all([
+      const [staffQ, evQ, lateQ, leaveQ, setQ, absQ] = await Promise.all([
         db.from("kotani_staff").select("id,name,store_name,employment_type,active"),
         db.from("attendance_events").select("kotani_staff_id,event_at").eq("event_type", "clock_in").is("voided_at", null).gte("event_at", from).lt("event_at", to),
         db.from("kt_lateness").select("*").gte("work_date", start).lt("work_date", end),
         db.from("kt_leave_records").select("staff_id,leave_date,leave_type").eq("leave_type", "annual").gte("leave_date", start).lt("leave_date", end),
         db.from("kt_payroll_settings").select("bonus_min_days,bonus_employment_type,bonus_count_annual_leave,bonus_amount").eq("id", 1).maybeSingle(),
+        db.from("kt_shift_absences").select("kotani_staff_id,work_date,store_name").gte("work_date", start).lt("work_date", end),
       ]);
-      for (const q of [staffQ, evQ, lateQ, leaveQ]) if (q.error) throw q.error;
+      for (const q of [staffQ, evQ, lateQ, leaveQ, absQ]) if (q.error) throw q.error;
       const days = new Map<string, Set<string>>();
       for (const e of evQ.data ?? []) {
         const d = businessDate(e.event_at); if (d < start || d >= end) continue;
@@ -97,6 +113,7 @@ Deno.serve(async (req) => {
           scheduled: mine.length,
           late: mine.filter((r) => r.is_late).map((r) => ({ date: r.work_date, start: r.start_at, clockIn: r.first_clock_in, minutes: r.late_minutes, store: r.store_name })),
           noPunch: mine.filter((r) => !r.first_clock_in && r.work_date < today).map((r) => r.work_date),
+          absent: (absQ.data ?? []).filter((r) => r.kotani_staff_id === st.id).map((r) => ({ date: r.work_date, store: r.store_name })).sort((a, b) => a.date.localeCompare(b.date)),
         };
       });
       return json({ staff: result, rule: { minDays: s.bonus_min_days, type: s.bonus_employment_type, amount: s.bonus_amount } });

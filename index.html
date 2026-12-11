@@ -196,6 +196,9 @@ details.sd summary::-webkit-details-marker{display:none}
 .pcd[data-pf]{cursor:pointer}
 .day.closed{opacity:.55;background:#f1ece7}
 .day.closed .closedmsg{font-size:13px;color:#6b625c;padding:6px 0}
+.dec.three{grid-template-columns:1fr 1fr 1fr}
+.dec button.on.absent{background:#b23a2e;color:#fff;border-color:#b23a2e}
+.absnote{font-size:13px;color:#b23a2e;background:#fdecea;border-radius:8px;padding:6px 8px;margin-top:6px}
 .pcd.today{border:2px solid #e07a3f;background:#fff3e6}
 .pday .dh{font-weight:700;font-size:14px}
 .pday .dh.sat{color:var(--sat)} .pday .dh.sun{color:var(--sun)}
@@ -296,7 +299,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="stafflist" id="staffList"></div>
     </div>
     <div class="card">
-      <h2>遅刻チェック（月16日以上出勤のアルバイト）</h2>
+      <h2>遅刻・欠勤チェック（月16日以上出勤のアルバイト）</h2>
       <div class="muted" style="margin-bottom:8px">勤怠給料システムの出勤打刻と、このアプリのシフト開始時刻を比べています。1分でも遅れたら遅刻です。遅刻が1回でもあると、出勤手当は付きません。</div>
       <div id="lateBox" class="muted">読み込み中…</div>
       <button class="btn small" id="lateReload" style="margin-top:8px">最新の情報に更新</button>
@@ -401,7 +404,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-09c</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11a</div>
   </section>
 </main>
 
@@ -521,6 +524,7 @@ details.sd summary::-webkit-details-marker{display:none}
       if(segs.length){ days++; for(const g of segs){ mins+=toMin(g.e)-toMin(g.s);
         inner+=`<span class="st" style="color:${storeColor(g.store)}">${esc(shortStore(g.store))}</span><span class="tm">${labShort(g.s)}-${labShort(g.e)}</span>`; } }
       else if(closedFn(d)) inner=`<span class="rest">休業</span>`;
+      else if(offFn(d)==='absent') inner=`<span class="rest" style="color:var(--sun)">欠勤</span>${ghost}`;
       else if(offFn(d)) inner=`<span class="rest">休</span>${ghost}`;
       else if(mode==='final') inner=`<span class="tbd">未定</span>${ghost}`;
       else inner = ghost || (k==='off'?'<span class="rest" style="color:var(--off)">×</span>':'');
@@ -749,6 +753,8 @@ details.sd summary::-webkit-details-marker{display:none}
   function homeStores(p,m){ const cur=S.settings.stores||[]; return (p.stores || p.months?.[m]?.stores || []).filter(s=>cur.includes(s)).slice(0,1); }
   function assignOf(m,d,uid){ return S.sched[m]?.days?.[d]?.[uid] ?? null; }
   function segsOf(m,d,uid){ const a=assignOf(m,d,uid); return Array.isArray(a)?a:[]; }
+  // 欠勤：{ absent:[もとの出勤予定], by, at }。休み扱いで、精勤手当の判定のため勤怠システムへ送る
+  const isAbsent=a=>!!a && typeof a==='object' && !Array.isArray(a) && Array.isArray(a.absent);
   // 応援可能店舗（店長だけが設定・閲覧できる）
   function supportStores(p,m){ const cur=S.settings.stores||[], home=homeStores(p,m); return (p.support||[]).filter(s=>cur.includes(s)&&!home.includes(s)); }
   function isSupport(p,m){ return S.storeFilter!=='all' && !homeStores(p,m).includes(S.storeFilter) && supportStores(p,m).includes(S.storeFilter); }
@@ -783,6 +789,13 @@ details.sd summary::-webkit-details-marker{display:none}
     const cur=assignOf(m,d,uid);
     if(act==='work'){ if(Array.isArray(cur)) return; setAssign(m,d,uid,[defaultSeg(p,m,d)]); }   // 出勤中に押しても解除しない（誤タップ防止）。解除は ✕ か「休み」で
     if(act==='rest'){ setAssign(m,d,uid, cur==='off'?null:'off'); }
+    if(act==='absent'){
+      if(isAbsent(cur)){ setAssign(m,d,uid, cur.absent.length?cur.absent:null); renderList(); toast(`${nick(p)}の欠勤を取り消しました`); return; }
+      const was=segsOf(m,d,uid); if(!was.length) return;
+      ask(`${nick(p)}を欠勤にしますか？`, `${mNum(m)}月${d}日（${was.map(g=>`${esc(g.store)} ${lab(g.s)}〜${lab(g.e)}`).join('・')}）を欠勤にします。<br>シフトからは外れ、勤怠システムに「欠勤」として送られます。16日以上出勤のアルバイトの精勤手当（遅刻・欠勤があると手当なし）の判定に使われます。`, '欠勤にする')
+        .then(ok=>{ if(!ok) return; setAssign(m,d,uid,{absent:was}); renderList(); toast(`${nick(p)}を欠勤にしました`); });
+      return;
+    }
     if(act==='add'){ const segs=segsOf(m,d,uid); const last=segs[segs.length-1];
       const other=(S.settings.stores||[]).find(s=>s!==last?.store)||last?.store;
       setAssign(m,d,uid,[...segs,{store:other, s:last?last.e:'17:00', e:fromMin(Math.min(toMin(last?last.e:'17:00')+240, toMin('30:00')))}]); }
@@ -827,7 +840,7 @@ details.sd summary::-webkit-details-marker{display:none}
     const mine=ppl.filter(inStoreM); const sub=mine.filter(p=>p.months?.[m]?.submittedAt);
     $('#subCount').textContent = mine.length?`${sub.length}/${mine.length}人`:'';
     $('#staffList').innerHTML = mine.length ? mine.map(p=>{ const md=p.months?.[m];
-      const mini = personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]));
+      const mini = personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>{ const a=assignOf(m,d,p.id); return isAbsent(a)?'absent':a==='off'; }, 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]));
       const late = md?.firstSubmittedAt && new Date(md.firstSubmittedAt) > deadlineDate(m);
       return `<details class="sd" data-sd="${esc(p.id)}" ${S.openStaff?.has(p.id)?'open':''}><summary><div class="staff"><div><b>${esc(nick(p))}</b> <span style="font-size:13px">${homeStores(p,m).map(storeSpan).join('・')}</span>${statsHtml(p,m)}${md?.note?`<div class="muted">📝 ${esc(md.note)}</div>`:''}${md?.editedAt?`<div class="muted">✎ ${esc(editorName(md.editedBy))}が${new Date(md.editedAt).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})}に編集</div>`:''}</div>
       ${md?`<span class="badge ${late?'warn':'ok'}">${late?'締切後':'提出済'} ${new Date(md.submittedAt).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})} ▾</span>`:'<span class="badge">未提出 ▾</span>'}</div></summary>${mini}<button class="btn small" data-proxy="${esc(p.id)}" style="margin:2px 0 10px">✎ ${md?'この人の希望を編集する':'この人の希望を代わりに入力する'}</button></details>`; }).join('')
@@ -852,11 +865,12 @@ details.sd summary::-webkit-details-marker{display:none}
     const busy=!home && !segs.some(g=>g.store===S.storeFilter) ? busyElsewhere(p,m,d) : [];
     const lock=busy.length>0;
     const note = lock ? `<div class="busynote">${busy.map(g=>`${storeSpan(g.store)}で出勤 ${lab(g.s)}〜${lab(g.e)}`).join('・')}<br>所属店舗の出勤を調整すれば入れます（店長同士で相談）</div>`
-               : (!home && a==='off') ? '<div class="busynote">所属店舗で「休み（外す）」に決定済み</div>' : '';
+               : (!home && a==='off') ? '<div class="busynote">所属店舗で「休み（外す）」に決定済み</div>'
+               : isAbsent(a) ? `<div class="absnote">欠勤（予定：${a.absent.map(g=>`${storeSpan(g.store)} ${lab(g.s)}〜${lab(g.e)}`).join('・')||'—'}）${a.by?`・${esc(a.by)}が記録`:''}</div>` : '';
     return `<div class="person ${!home?'support':''} ${lock?'busy':''}" data-uid="${esc(p.id)}">
       <div class="top"><span class="nm">${sp?'<span class="suptag">応援</span>':other?'<span class="suptag" style="background:#8a7f78">他店</span>':''}<span class="nmtxt tap" data-act="cal">${esc(nick(p))}</span> <span style="font-weight:400;font-size:13px">${homeStores(p,m).map(storeSpan).join('・')}</span></span>${tag}</div>
       ${note}
-      ${lock?'':`<div class="dec"><button data-act="work" class="${segs.length?'on work':''}">出勤</button><button data-act="rest" class="${a==='off'?'on rest':''}">休み（外す）</button></div>`}
+      ${lock?'':`<div class="dec ${segs.length||isAbsent(a)?'three':''}"><button data-act="work" class="${segs.length?'on work':''}">出勤</button><button data-act="rest" class="${a==='off'?'on rest':''}">休み（外す）</button>${segs.length||isAbsent(a)?`<button data-act="absent" class="${isAbsent(a)?'on absent':''}">${isAbsent(a)?'欠勤（取消）':'欠勤'}</button>`:''}</div>`}
       ${segs.length&&!lock?`<div class="segs">${segs.map((g,i)=>`<div class="sg" data-i="${i}" style="--sc:${storeColor(g.store)}">
           <select data-f="store">${stores.map(s=>`<option ${s===g.store?'selected':''} style="color:${storeColor(s)}">${esc(s)}</option>`).join('')}</select>
           <select data-f="s">${opts(ALL15,g.s)}</select><span>〜</span><select data-f="e">${opts(ALL15,g.e)}</select>
@@ -868,6 +882,7 @@ details.sd summary::-webkit-details-marker{display:none}
   function shownOnDay(p,m,d){
     const here=segsOf(m,d,p.id).some(g=>S.storeFilter==='all'||g.store===S.storeFilter);
     if(here) return true;
+    const a=assignOf(m,d,p.id); if(isAbsent(a) && a.absent.some(g=>S.storeFilter==='all'||g.store===S.storeFilter)) return true;
     if(!relevant(p,m,d)) return false;
     return ['any','time'].includes(kind(wishOf(p,m,d)));
   }
@@ -889,11 +904,12 @@ details.sd summary::-webkit-details-marker{display:none}
     const hidden=all.length-ppl.length;
     const rank=p=>{ const a=assignOf(m,d,p.id);
       if(isSupport(p,m)) return segsOf(m,d,p.id).some(g=>g.store===S.storeFilter)?0:5;
-      if(Array.isArray(a)&&a.some(g=>S.storeFilter==='all'||g.store===S.storeFilter))return 0; return a==='off'?3:1; };
+      if(Array.isArray(a)&&a.some(g=>S.storeFilter==='all'||g.store===S.storeFilter))return 0;
+      if(isAbsent(a)) return a.absent.some(g=>S.storeFilter==='all'||g.store===S.storeFilter)?2:3; return a==='off'?3:1; };
     const firstSeg=p=>{ const g=segsOf(m,d,p.id).filter(g=>S.storeFilter==='all'||g.store===S.storeFilter).sort((x,y)=>x.s.localeCompare(y.s))[0]; return g?g.s+g.e:'~'; };   // 出勤の人は開始時間が早い順
     ppl.sort((a,b)=>rank(a)-rank(b) || (rank(a)===0?firstSeg(a).localeCompare(firstSeg(b)):0) || (a.name||'').localeCompare(b.name||'','ja'));
     const workN=ppl.filter(p=>segsOf(m,d,p.id).some(g=>S.storeFilter==='all'||g.store===S.storeFilter)).length;
-    const groups=[['出勤',p=>rank(p)===0],['希望あり（未決定）',p=>rank(p)===1],['シフトから外した人',p=>rank(p)===3],['応援可能スタッフ（他店所属）',p=>rank(p)===5]];
+    const groups=[['出勤',p=>rank(p)===0],['欠勤',p=>rank(p)===2],['希望あり（未決定）',p=>rank(p)===1],['シフトから外した人',p=>rank(p)===3],['応援可能スタッフ（他店所属）',p=>rank(p)===5]];
     let body='';
     for(const [title,fn] of groups){
       const g=ppl.filter(fn); if(!g.length) continue;
@@ -929,13 +945,14 @@ details.sd summary::-webkit-details-marker{display:none}
     const min=L.rule?.minDays||16, type=L.rule?.type||'アルバイト';
     let list=(L.staff||[]).filter(k=>k.type===type && k.days>=min);
     if(S.storeFilter!=='all') list=list.filter(k=>k.store===ktStoreOf(S.storeFilter));
-    list.sort((a,b)=>b.late.length-a.late.length||b.days-a.days);
+    list.sort((a,b)=>(b.late.length+(b.absent||[]).length)-(a.late.length+(a.absent||[]).length)||b.days-a.days);
     const unlinked=list.filter(k=>!k.uid).length;
     $('#lateBox').innerHTML = !list.length ? `${mLabel(S.listMonth)}は、まだ${min}日以上出勤したアルバイトがいません。`
       : list.map(k=>{ const p=S.all.find(x=>x.id===k.uid); const nm=p?nick(p):k.name;
-          const badge=!k.uid?'<span class="badge warn">シフト未連携</span>':k.late.length?`<span class="badge lock">遅刻${k.late.length}回・手当なし</span>`:'<span class="badge ok">遅刻なし・手当対象</span>';
+          const ab=k.absent||[], bad=k.late.length+ab.length;
+          const badge=!k.uid?'<span class="badge warn">シフト未連携</span>':bad?`<span class="badge lock">${[k.late.length?`遅刻${k.late.length}回`:'',ab.length?`欠勤${ab.length}回`:''].filter(Boolean).join('・')}・手当なし</span>`:'<span class="badge ok">遅刻・欠勤なし・手当対象</span>';
           return `<div class="lrow"><div class="top"><span><b>${esc(nm)}</b> <span class="muted">${esc(k.store)}・${k.days}日出勤</span></span>${badge}</div>
-            ${k.late.length?`<ul>${k.late.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} ${hm(x.start)}開始 → ${hm(x.clockIn)}出勤（${x.minutes}分）</li>`).join('')}</ul>`:''}
+            ${k.late.length||ab.length?`<ul>${k.late.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} ${hm(x.start)}開始 → ${hm(x.clockIn)}出勤（${x.minutes}分）</li>`).join('')}${ab.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} 欠勤</li>`).join('')}</ul>`:''}
             ${!k.uid?'<div class="muted">設定の「勤怠給料システムとの紐付け」で結びつけると判定できます</div>':''}</div>`; }).join('')
         + (unlinked?`<div class="muted" style="margin-top:6px">※シフト未連携の${unlinked}人は遅刻を判定できません</div>`:'');
   }
@@ -1017,7 +1034,7 @@ details.sd summary::-webkit-details-marker{display:none}
         ${statsHtml(p,m)}
         ${md?.note?`<div class="muted">📝 ${esc(md.note)}</div>`:''}${md?.editedAt?`<div class="muted">✎ ${esc(editorName(md.editedBy))}が${md2(md.editedAt)}に編集</div>`:''}</div>
       <button class="dlgx" data-close aria-label="閉じる">✕</button></div>
-      ${personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>assignOf(m,d,p.id)==='off', 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]))}
+      ${personCal(m, d=>segsOf(m,d,p.id), d=>wishOf(p,m,d), d=>{ const a=assignOf(m,d,p.id); return isAbsent(a)?'absent':a==='off'; }, 'draft', null, d=>isClosed(m,d,homeStores(p,m)[0]))}
       ${isEmp(p)?laborBox(m, d=>segsOf(m,d,p.id)):''}
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn small" data-proxy="${esc(p.id)}">✎ ${md?'この人の希望を編集する':'この人の希望を代わりに入力する'}</button><button class="btn small" data-close style="margin-left:auto">閉じる</button></div>`;
   }

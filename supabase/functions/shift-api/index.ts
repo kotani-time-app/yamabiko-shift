@@ -160,14 +160,39 @@ export function plannedOf(segs: { s: string; e: string }[]) {
   const end = v.reduce((a, g) => (toMin(g.e) > toMin(a) ? g.e : a), v[0].e);
   return { work: Math.max(0, span - brk), brk, start: v[0].s, end };
 }
+// 欠勤：作成中のシフトに { absent: [もとの出勤予定] } で入る（休み扱い。精勤手当の判定のため勤怠側へ送る）
+const isAbsent = (v: unknown): v is { absent: { store: string; s: string; e: string }[] } =>
+  !!v && typeof v === "object" && !Array.isArray(v) && Array.isArray((v as any).absent);
+// 欠勤の日を勤怠側へ送る（月ごとに全件入れ替え）
+async function syncAbsences(month: string) {
+  const [{ data: sched }, { data: staff }] = await Promise.all([
+    sb.from("shift_schedule").select("days").eq("month", month).maybeSingle(),
+    sb.from("shift_staff").select("id,kt_staff_id").not("kt_staff_id", "is", null),
+  ]);
+  const kt = new Map((staff ?? []).map((s) => [s.id, s.kt_staff_id]));
+  const rows: unknown[] = [];
+  for (const [d, m] of Object.entries((sched?.days ?? {}) as Record<string, Record<string, unknown>>)) {
+    for (const [uid, v] of Object.entries(m)) {
+      const ktId = kt.get(uid); if (!ktId || !isAbsent(v)) continue;
+      const first = [...v.absent].filter((g) => TIME_RE.test(g?.s ?? "")).sort((a, b) => a.s.localeCompare(b.s))[0];
+      const date = `${month}-${String(d).padStart(2, "0")}`;
+      rows.push({ kotani_staff_id: ktId, work_date: date, store_name: first ? (KT_STORE[first.store] ?? first.store) : null,
+        start_at: first ? new Date(Date.parse(`${date}T00:00:00+09:00`) + toMin(first.s) * 60000).toISOString() : null, marked_by: (v as any).by ?? null });
+    }
+  }
+  return await ktCall("syncAbsences", { month, rows });
+}
 // その月の「各スタッフ・各日の最初の開始時刻」を勤怠側へ送る（紐付け済みのスタッフのみ）。
 // 送るのは公開済みのシフト（shift_published。スタッフが見ているシフト表と同じ）。作成中のシフト（shift_schedule）は送らない。
 // 公開していない月・店舗の分は送らないので、勤怠側からも消える
 async function syncStarts(month: string) {
-  const [{ data: pub }, { data: staff }] = await Promise.all([
+  const [{ data: pub }, { data: staff }, { data: sched }] = await Promise.all([
     sb.from("shift_published").select("days").eq("month", month).maybeSingle(),
     sb.from("shift_staff").select("id,kt_staff_id").not("kt_staff_id", "is", null),
+    sb.from("shift_schedule").select("days").eq("month", month).maybeSingle(),
   ]);
+  // 欠勤にした日は、公開し直す前でも送らない（遅刻アラート・打刻なしにしない）
+  const absentOn = (d: string, uid: string) => isAbsent(((sched?.days ?? {}) as any)[d]?.[uid]);
   const kt = new Map((staff ?? []).map((s) => [s.id, s.kt_staff_id]));
   const rows: unknown[] = [];
   for (const [d, list] of Object.entries((pub?.days ?? {}) as Record<string, any[]>)) {
@@ -179,7 +204,7 @@ async function syncStarts(month: string) {
       byUid.get(x.uid)!.push({ store: x.store, s: x.s, e: x.e });
     }
     for (const [uid, v] of byUid) {
-      const ktId = kt.get(uid); if (!ktId || !v.length) continue;
+      const ktId = kt.get(uid); if (!ktId || !v.length || absentOn(d, uid)) continue;
       const first = [...v].sort((a: any, b: any) => a.s.localeCompare(b.s))[0] as any;
       const pl = plannedOf(v as any[]);
       const date = `${month}-${String(d).padStart(2, "0")}`;
@@ -208,13 +233,17 @@ async function runReminders(now: number) {
   const months = new Set<string>();
   for (let t = now; t <= now + (maxMin + 60) * 60000; t += 12 * 3600e3) { const p = jstParts(t); months.add(ym(p.y, p.m)); }
   const end = jstParts(now + (maxMin + 60) * 60000); months.add(ym(end.y, end.m));
-  const { data: pubs } = await sb.from("shift_published").select("month,days").in("month", [...months]);
+  const [{ data: pubs }, { data: scheds }] = await Promise.all([
+    sb.from("shift_published").select("month,days").in("month", [...months]),
+    sb.from("shift_schedule").select("month,days").in("month", [...months]),
+  ]);
+  const absentOn = (month: string, d: string, uid: string) => isAbsent(((scheds ?? []).find((x) => x.month === month)?.days ?? {})[d]?.[uid]);
   let sent = 0;
   for (const st of staff) {
     for (const pub of pubs ?? []) {
       for (const [d, list] of Object.entries((pub.days ?? {}) as Record<string, any[]>)) {
         const mine = list.filter((x) => x.uid === st.id).sort((a, b) => a.s.localeCompare(b.s));
-        if (!mine.length) continue;
+        if (!mine.length || absentOn(pub.month, d, st.id)) continue;   // 欠勤にした日は知らせない
         const [hh, mm] = mine[0].s.split(":").map(Number);
         const date = `${pub.month}-${String(d).padStart(2, "0")}`;
         const startMs = Date.parse(`${date}T00:00:00+09:00`) + (hh * 60 + mm) * 60000;
@@ -389,7 +418,18 @@ Deno.serve(async (req) => {
         if (!(day >= 1 && day <= 31)) throw new HttpError(400, "bad_day");
         const target = String(body.uid ?? "");
         let val: unknown = body.val ?? null;
-        if (val !== null && val !== "off") {
+        const cleanSegs = (arr: unknown) => {
+          if (!Array.isArray(arr) || arr.length > 6) throw new HttpError(400, "bad_val");
+          return arr.map((g: any) => {
+            if (!g || typeof g.store !== "string" || !TIME_RE.test(g.s) || !TIME_RE.test(g.e)) throw new HttpError(400, "bad_val");
+            return { store: g.store.slice(0, 30), s: g.s, e: g.e };
+          });
+        };
+        const { data: before } = await sb.from("shift_schedule").select("days").eq("month", month).maybeSingle();
+        const wasAbsent = isAbsent(((before?.days ?? {}) as any)[String(day)]?.[target]);
+        if (isAbsent(val)) {
+          val = { absent: cleanSegs((val as any).absent), by: meRow?.nickname || meRow?.name || "店長", at: new Date().toISOString() };
+        } else if (val !== null && val !== "off") {
           if (!Array.isArray(val) || val.length > 6) throw new HttpError(400, "bad_val");
           val = val.map((g: any) => {
             if (!g || typeof g.store !== "string" || !TIME_RE.test(g.s) || !TIME_RE.test(g.e)) throw new HttpError(400, "bad_val");
@@ -403,6 +443,8 @@ Deno.serve(async (req) => {
           await sb.rpc("shift_mark_change", { p_month: month, p_day: String(day), p_uid: target, p_info: { by: uid, name: meRow?.nickname || meRow?.name || "店長", at: new Date().toISOString() } });
         }
         // 勤怠（KOTANI TIME）へは送らない。送るのは公開したとき（公開済みのシフトだけを送る）
+        // ただし欠勤をつけた・外したときは、欠勤の日と開始時刻をすぐ送り直す（精勤手当・遅刻アラートのため）
+        if (isAbsent(val) || wasAbsent) background(Promise.all([syncAbsences(month), syncStarts(month)]));
         return json({ ok: true, updatedAt: new Date().toISOString() });
       }
 
@@ -432,7 +474,7 @@ Deno.serve(async (req) => {
         for (const [d, m] of Object.entries((sched?.days ?? {}) as Record<string, Record<string, unknown>>)) {
           for (const [id, v] of Object.entries(m)) {
             const st = byId.get(id);
-            if (v === "off") { if (st?.store && pubStores.includes(st.store)) (offs[d] ??= []).push(id); continue; }
+            if (v === "off" || isAbsent(v)) { if (st?.store && pubStores.includes(st.store)) (offs[d] ??= []).push(id); continue; }
             if (!Array.isArray(v)) continue;
             for (const g of v as any[]) if (targets.includes(g.store)) (days[d] ??= []).push({ uid: id, name: st?.nickname || st?.name || "", store: g.store, s: g.s, e: g.e });
           }
@@ -548,7 +590,7 @@ Deno.serve(async (req) => {
 
       case "lateness": {
         needAdmin(); needMonth();
-        await syncStarts(month);   // 公開済みの最新のシフトで判定する
+        await Promise.all([syncStarts(month), syncAbsences(month)]);   // 公開済みの最新のシフトと、欠勤で判定する
         const kt = await ktCall("lateness", { month });
         const { data: staff } = await sb.from("shift_staff").select("id,kt_staff_id");
         const byKt = new Map((staff ?? []).filter((s) => s.kt_staff_id).map((s) => [s.kt_staff_id, s.id]));
