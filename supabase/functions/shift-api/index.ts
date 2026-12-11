@@ -386,11 +386,24 @@ Deno.serve(async (req) => {
       case "published": {
         needMonth();
         const { data } = await sb.from("shift_published").select("*").eq("month", month).maybeSingle();
-        const pub = pubShape(data);
+        const pub = pubShape(data) as any;
         if (pub) {   // 各出勤に在籍店舗を付ける（在籍店舗のシフト表に応援出勤も出すため）
-          const { data: staff } = await sb.from("shift_staff").select("id,store");
+          const [{ data: staff }, { data: sched }] = await Promise.all([
+            sb.from("shift_staff").select("id,store"),
+            sb.from("shift_schedule").select("days").eq("month", month).maybeSingle(),
+          ]);
           const home = new Map((staff ?? []).map((s) => [s.id, s.store]));
-          for (const list of Object.values((pub.days ?? {}) as Record<string, any[]>)) for (const x of list) x.home = home.get(x.uid) ?? null;
+          // 欠勤にした人は、公開し直す前でもシフト表から外して「欠勤」として出す
+          const absent: Record<string, any[]> = {};
+          for (const [d, list] of Object.entries((pub.days ?? {}) as Record<string, any[]>)) {
+            const keep: any[] = [];
+            for (const x of list) {
+              x.home = home.get(x.uid) ?? null;
+              if (isAbsent((sched?.days as any)?.[d]?.[x.uid])) (absent[d] ??= []).push(x); else keep.push(x);
+            }
+            pub.days[d] = keep;
+          }
+          pub.absent = absent;
         }
         return json({ published: pub, settings: await publicSettings(settings) });
       }

@@ -199,6 +199,7 @@ details.sd summary::-webkit-details-marker{display:none}
 .dec.three{grid-template-columns:1fr 1fr 1fr}
 .dec button.on.absent{background:#b23a2e;color:#fff;border-color:#b23a2e}
 .absnote{font-size:13px;color:#b23a2e;background:#fdecea;border-radius:8px;padding:6px 8px;margin-top:6px}
+.pline.absline{color:#8a7f78}
 .pcd.absentday{background:#fde4ec;border-color:#f3a6c0}
 .absbadge{display:inline-block;background:#d6336c;color:#fff;font-weight:700;font-size:12px;border-radius:6px;padding:1px 6px;margin:1px 0}
 .pcd.today{border:2px solid #e07a3f;background:#fff3e6}
@@ -406,7 +407,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11b</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11c</div>
   </section>
 </main>
 
@@ -1212,7 +1213,7 @@ details.sd summary::-webkit-details-marker{display:none}
     if(S.pubStore==='mine'){
       const md=S.mine?.months?.[m];
       const chg=d=>pub.changes?.[d]?.[S.uid]||null;
-      let cal=personCal(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid), d=>md?.days?.[d], d=>(pub.offs?.[d]||[]).includes(S.uid), 'final', chg, d=>isClosed(m,d,(S.mine?.stores||[])[0]));
+      let cal=personCal(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid), d=>md?.days?.[d], d=>(pub.absent?.[d]||[]).some(x=>x.uid===S.uid)?'absent':(pub.offs?.[d]||[]).includes(S.uid), 'final', chg, d=>isClosed(m,d,(S.mine?.stores||[])[0]));
       const chList=[]; for(let d=1;d<=n;d++){ const c=chg(d); if(c) chList.push(`<li>${dateLabel(m,d)}：${esc(c.name||'店長')}が${new Date(c.at).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'})}に変更</li>`); }
       if(chList.length) cal+=`<div class="chgbox"><b>✎ 公開後に変更があった日</b><ul>${chList.join('')}</ul></div>`;
       if(isEmp(S.mine)) cal+=laborBox(m, d=>(pub.days?.[d]||[]).filter(x=>x.uid===S.uid));
@@ -1226,12 +1227,14 @@ details.sd summary::-webkit-details-marker{display:none}
     for(let d=1; d<=n; d++){
       const w=wd(m,d); let list=pub.days?.[d]||[];
       const here=list.filter(x=>x.store===S.pubStore);
+      const absHere=(pub.absent?.[d]||[]).filter(x=>x.store===S.pubStore);
       const away=list.filter(x=>x.store!==S.pubStore && x.home===S.pubStore);   // この店舗在籍で、他店へ応援に行く人
       const nm=x=>esc((S.settings.nicknames||{})[x.uid]||x.name);
       const row=(x,tag)=>`<div class="pline ${x.uid===S.uid?'mine':''}"><span>${nm(x)}${tag}</span><span>${lab(x.s)}〜${lab(x.e)}</span></div>`;
       const isToday=todayIn(m)===d;
       h+=`<div class="pday ${isToday?'today':''} ${S.pubJump===d?'jumped':''}" data-day="${d}"><div class="dh ${dcls(m,d)}">${dateLabel(m,d)}${isToday?' <span class="todaytag">今日</span>':''}</div>${
-        here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):`<div class="pline muted">${isClosed(m,d,S.pubStore)?'休業日':'なし'}</div>`}${
+        here.length?here.map(x=>row(x, x.home&&x.home!==S.pubStore?` <small class="awaytag">${storeSpan(x.home)}から応援</small>`:'')).join(''):(absHere.length?'':`<div class="pline muted">${isClosed(m,d,S.pubStore)?'休業日':'なし'}</div>`)}${
+        absHere.map(x=>`<div class="pline absline"><span>${nm(x)} <span class="absbadge">欠勤</span></span><span><s>${lab(x.s)}〜${lab(x.e)}</s></span></div>`).join('')}${
         away.length?`<div class="awayhd">他店へ応援</div>`+away.map(x=>row(x,` <small class="awaytag">→ ${storeSpan(x.store)}</small>`)).join(''):''}</div>`;
     }
     $('#pBody').innerHTML=`<div class="chips" style="margin-bottom:12px">${chips}</div><div class="card">${h||'<div class="empty">この月の出勤はありません</div>'}</div>`;
