@@ -320,10 +320,9 @@ details.sd summary::-webkit-details-marker{display:none}
       <div id="pubState" class="muted" style="margin-bottom:10px"></div>
       <button class="btn primary" id="pubBtn" style="width:100%">この月のシフトを公開する</button>
       <button class="btn small" id="unpubBtn" style="width:100%;margin-top:8px;display:none">公開を取り消す（スタッフから見えなくする）</button>
-      <div class="muted" style="margin:12px 0 6px">LINEに送る（<span id="lineStoreName"></span>のシフト）</div>
+      <div class="muted" style="margin:12px 0 6px">LINEで公開のお知らせを送る（<span id="lineStoreName"></span>）</div>
       <div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
-        <a class="btn line" id="lineShift1" target="_blank" rel="noopener">LINEで送る（1日〜15日）</a>
-        <a class="btn line" id="lineShift2" target="_blank" rel="noopener">LINEで送る（16日〜月末）</a>
+        <a class="btn line" id="lineShift1" target="_blank" rel="noopener">LINEで送る（シフト公開のお知らせ）</a>
         <button class="btn" id="copyShift">シフト表をテキストでコピー</button>
       </div>
     </div>
@@ -407,7 +406,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-12c</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-12d</div>
   </section>
 </main>
 
@@ -1145,8 +1144,7 @@ details.sd summary::-webkit-details-marker{display:none}
     $('#unpubBtn').textContent = `${label}の公開を取り消す`;
     $('#pubBtn').textContent = allPub ? `${label}のシフトを再公開する` : `${label}のシフトを公開する`;
     $('#lineStoreName').innerHTML = st==='all'?'全店舗':storeSpan(st);
-    $('#lineShift1').href=lineUrl(shiftText(m,st,1,15));
-    $('#lineShift2').href=lineUrl(shiftText(m,st,16,n));
+    $('#lineShift1').href=lineUrl(`${mNum(m)}月のシフトが公開されました。リンクを開いて確認してください。\n※シフト表は変更される場合があります。保存せず、アプリで確認するようにしてください。\n${PAGE_URL}`);
   }
   // 確認ダイアログ（OKでtrue）
   function ask(title,body,ok){ return new Promise(res=>{ const d=$('#askDlg');
