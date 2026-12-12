@@ -498,7 +498,37 @@ Deno.serve(async (req) => {
         const { error } = await sb.from("shift_published").upsert(row, { onConflict: "month" });
         if (error) throw error;
         background(syncStarts(month));
-        return json({ ok: true, published: pubShape(row) });
+        // 再公開のとき：シフトが変わったスタッフに、変わった日（今日以降）をLINEで知らせる
+        let notified = 0;
+        if (body.notify && prev && MSG_TOKEN) {
+          const prevStores = Object.keys((prev.stores ?? {}) as Record<string, unknown>);
+          const watch = targets.filter((t) => prevStores.includes(t));   // 前にも公開していた店舗だけ
+          // 今日（朝8時区切り）より前の日は知らせない
+          const bt = new Date(Date.now() + 9 * 3600e3 - 8 * 3600e3), curYm = ym(bt.getUTCFullYear(), bt.getUTCMonth() + 1);
+          const minDay = month > curYm ? 1 : month < curYm ? 99 : bt.getUTCDate();
+          const segsBy = (src: Record<string, any[]>, d: string, id: string) =>
+            (src[d] ?? []).filter((x) => x.uid === id && watch.includes(x.store)).map((x) => ({ store: x.store, s: x.s, e: x.e })).sort((a, b) => a.s.localeCompare(b.s));
+          const key = (v: { store: string; s: string; e: string }[]) => v.map((g) => `${g.store}${g.s}${g.e}`).join("|");
+          const show = (v: { store: string; s: string; e: string }[]) => v.length ? v.map((g) => `${storeMark(g.store)}${g.store} ${lab(g.s)}〜${lab(g.e)}`).join("・") : "休み";
+          const msgs = new Map<string, string[]>();
+          const allDays = new Set([...Object.keys(prev.days ?? {}), ...Object.keys(days)]);
+          for (const d of [...allDays].sort((a, b) => Number(a) - Number(b))) {
+            if (Number(d) < minDay) continue;
+            const ids = new Set([...((prev.days as any)?.[d] ?? []).map((x: any) => x.uid), ...(days[d] ?? []).map((x) => x.uid)]);
+            for (const id of ids) {
+              if (isAbsent((sched?.days as any)?.[d]?.[id])) continue;   // 欠勤は別扱い（知らせない）
+              const a = segsBy((prev.days ?? {}) as Record<string, any[]>, d, id), b = segsBy(days, d, id);
+              if (key(a) === key(b)) continue;
+              const p = jstParts(Date.parse(`${month}-${String(d).padStart(2, "0")}T12:00:00+09:00`));
+              (msgs.get(id) ?? msgs.set(id, []).get(id)!).push(`${p.m}/${p.d}(${WD[p.wd]}) ${show(a)} → ${show(b)}`);
+            }
+          }
+          for (const [id, lines] of msgs) {
+            const r = await linePush([id], `【やまびこシフト】シフトが変更されました\n${lines.join("\n")}\n\nシフト表はこちら👇\n${APP_URL}`);
+            if (r === "ok") notified++;
+          }
+        }
+        return json({ ok: true, published: pubShape(row), notified });
       }
 
       case "unpublish": {

@@ -407,7 +407,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-11c</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-12a</div>
   </section>
 </main>
 
@@ -1161,10 +1161,13 @@ details.sd summary::-webkit-details-marker{display:none}
   };
   $('#pubBtn').onclick=async()=>{
     const m=S.listMonth, st=S.storeFilter, label=st==='all'?'全店舗':st, ps=S.pub[m]?.stores||{};
-    const again = (st==='all'?(S.settings.stores||[]):[st]).every(s=>ps[s]);
-    if(!await ask(`${mLabel(m)}・${label}のシフトを${again?'再公開':'公開'}しますか？`, again?`今の作成内容で、スタッフの「シフト表」の${label}のシフトを更新します。`:`公開すると、スタッフ全員が「シフト表」タブで${label}のシフトを見られるようになります。`+(st==='all'?'':'ほかの店舗には影響しません。'), again?'再公開する':'公開する')) return;
+    const again = (st==='all'?(S.settings.stores||[]):[st]).some(s=>ps[s]);
+    const notifyBox = again ? `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px"><input type="checkbox" id="notifyChk" checked style="margin-top:4px"> <span>シフトが変わったスタッフに、変わった日をLINEで知らせる<br><span class="muted" style="font-size:12px">今日以降の日だけ。変更がない人には送りません</span></span></label>` : '';
+    if(!await ask(`${mLabel(m)}・${label}のシフトを${again?'再公開':'公開'}しますか？`, (again?`今の作成内容で、スタッフの「シフト表」の${label}のシフトを更新します。`:`公開すると、スタッフ全員が「シフト表」タブで${label}のシフトを見られるようになります。`+(st==='all'?'':'ほかの店舗には影響しません。'))+notifyBox, again?'再公開する':'公開する')) return;
+    const notify = again && !!$('#notifyChk')?.checked;
     await writeChain;
-    try{ const r=await api('publish',{month:m, store:st==='all'?null:st}); S.pub[m]=r.published; renderPubState(); toast(`${label}のシフトを公開しました`); }
+    try{ const r=await api('publish',{month:m, store:st==='all'?null:st, notify}); S.pub[m]=r.published; renderPubState();
+      toast(`${label}のシフトを${again?'再公開':'公開'}しました`+(notify?(r.notified?`（${r.notified}人にLINEで変更を知らせました）`:'（変更があった人はいませんでした）'):'')); }
     catch(err){ toast(err.code==='forbidden'?'公開する権限がありません':'公開できませんでした'); }
   };
   $('#copyShift').onclick=async()=>{
