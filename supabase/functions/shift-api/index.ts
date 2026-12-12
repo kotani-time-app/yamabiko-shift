@@ -516,15 +516,15 @@ Deno.serve(async (req) => {
             if (Number(d) < minDay) continue;
             const ids = new Set([...((prev.days as any)?.[d] ?? []).map((x: any) => x.uid), ...(days[d] ?? []).map((x) => x.uid)]);
             for (const id of ids) {
+              if (isAbsent((sched?.days as any)?.[d]?.[id])) continue;   // 欠勤にした日は知らせない
               const a = segsBy((prev.days ?? {}) as Record<string, any[]>, d, id), b = segsBy(days, d, id);
               if (key(a) === key(b)) continue;
-              const absentNow = isAbsent((sched?.days as any)?.[d]?.[id]);   // 欠勤にした日は「→ 欠勤」と知らせる
               const p = jstParts(Date.parse(`${month}-${String(d).padStart(2, "0")}T12:00:00+09:00`));
-              (msgs.get(id) ?? msgs.set(id, []).get(id)!).push(`${p.m}/${p.d}(${WD[p.wd]}) ${show(a)} → ${absentNow && !b.length ? "欠勤" : show(b)}`);
+              (msgs.get(id) ?? msgs.set(id, []).get(id)!).push(`${p.m}/${p.d}(${WD[p.wd]}) ${show(a)} → ${show(b)}`);
             }
           }
           for (const [id, lines] of msgs) {
-            const r = await linePush([id], `【やまびこシフト】シフトが変更されました\n\n${lines.join("\n")}\n\n━━━━━━━━━━━━\n⚠️ シフトは必ずアプリで\n　　確認するようにしてください。\n━━━━━━━━━━━━\n\nシフト表はこちら👇\n${APP_URL}`);
+            const r = await linePush([id], `【やまびこシフト】あなたのシフトが変更されました\n\n${lines.join("\n")}\n\n━━━━━━━━━━━━\n⚠️ シフトは必ずアプリで\n　　確認するようにしてください。\n━━━━━━━━━━━━\n\nシフト表はこちら👇\n${APP_URL}`);
             if (r === "ok") notified++;
           }
         }
