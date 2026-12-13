@@ -492,6 +492,33 @@ Deno.serve(async (req) => {
             for (const g of v as any[]) if (targets.includes(g.store)) (days[d] ??= []).push({ uid: id, name: st?.nickname || st?.name || "", store: g.store, s: g.s, e: g.e });
           }
         }
+        // 店舗を移した人（例：京橋→嬉野）：選んだ店舗のシフトが変わった人のその日だけは、ほかの公開済み店舗の分も一緒に公開する。
+        // それ以外の人の、ほかの店舗の作成中の変更は公開しない（その店舗の公開ボタンを押したときに公開）
+        let moved = 0;
+        if (prev && targets.length === 1) {
+          const t = targets[0];
+          const others = Object.keys((prev.stores ?? {}) as Record<string, unknown>).filter((s) => s !== t);
+          const sd = (sched?.days ?? {}) as Record<string, Record<string, unknown>>;
+          const pd = (prev.days ?? {}) as Record<string, any[]>;
+          const k = (v: any[]) => v.map((g) => `${g.store}${g.s}${g.e}`).sort().join("|");
+          for (const d of new Set([...Object.keys(pd), ...Object.keys(sd)])) {
+            const ids = new Set([...(pd[d] ?? []).map((x) => x.uid), ...Object.keys(sd[d] ?? {})]);
+            for (const id of ids) {
+              const v = sd[d]?.[id];
+              const draft = Array.isArray(v) ? (v as any[]) : [];
+              const before = (pd[d] ?? []).filter((x) => x.uid === id && x.store === t);
+              if (k(before) === k(draft.filter((g) => g.store === t))) continue;   // 選んだ店舗で変わっていない人はそのまま
+              const oldOther = (pd[d] ?? []).filter((x) => x.uid === id && others.includes(x.store));
+              const newOther = draft.filter((g) => others.includes(g.store));
+              if (k(oldOther) === k(newOther)) continue;
+              const st = byId.get(id);
+              days[d] = (days[d] ?? []).filter((x) => !(x.uid === id && others.includes(x.store)));
+              for (const g of newOther) days[d].push({ uid: id, name: st?.nickname || st?.name || "", store: g.store, s: g.s, e: g.e });
+              if (!days[d].length) delete days[d];
+              moved++;
+            }
+          }
+        }
         for (const d of Object.keys(days)) days[d].sort((a, b) => a.store.localeCompare(b.store, "ja") || a.s.localeCompare(b.s) || a.name.localeCompare(b.name, "ja"));
         const changes = (sched?.changes ?? {}) as Record<string, unknown>;
         const row = { month, days, offs, changes, stores, published_at: now, published_by: uid, published_by_name: byName };
@@ -502,7 +529,8 @@ Deno.serve(async (req) => {
         let notified = 0;
         if (body.notify && prev && MSG_TOKEN) {
           const prevStores = Object.keys((prev.stores ?? {}) as Record<string, unknown>);
-          const watch = targets.filter((t) => prevStores.includes(t));   // 前にも公開していた店舗だけ
+          // 比べる店舗：今回はじめて公開する店舗は除く（はじめての公開で全員に「休み→出勤」と届かないように）
+          const watch = pubStores.filter((s) => !targets.includes(s) || prevStores.includes(s));
           // 今日（朝8時区切り）より前の日は知らせない
           const bt = new Date(Date.now() + 9 * 3600e3 - 8 * 3600e3), curYm = ym(bt.getUTCFullYear(), bt.getUTCMonth() + 1);
           const minDay = month > curYm ? 1 : month < curYm ? 99 : bt.getUTCDate();
@@ -528,7 +556,7 @@ Deno.serve(async (req) => {
             if (r === "ok") notified++;
           }
         }
-        return json({ ok: true, published: pubShape(row), notified });
+        return json({ ok: true, published: pubShape(row), notified, moved });
       }
 
       case "unpublish": {

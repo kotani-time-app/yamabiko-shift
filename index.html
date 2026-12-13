@@ -419,7 +419,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13c</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13d</div>
   </section>
 </main>
 
@@ -1234,12 +1234,17 @@ details.sd summary::-webkit-details-marker{display:none}
   $('#pubBtn').onclick=async()=>{
     const m=S.listMonth, st=S.storeFilter, label=st==='all'?'全店舗':st, ps=S.pub[m]?.stores||{};
     const again = (st==='all'?(S.settings.stores||[]):[st]).some(s=>ps[s]);
+    // 店舗を移した人（京橋→嬉野など）は、移った先の店舗の分も一緒に公開される（サーバー側と同じ判定）
+    const others=Object.keys(ps).filter(x=>x!==st);
+    const moves = (st!=='all' && again) ? draftDiff(m,[st]).filter(x=>segKey(x.beforeAll.filter(g=>others.includes(g.store)))!==segKey(x.afterAll.filter(g=>others.includes(g.store)))) : [];
+    const who=id=>{ const e=S.all.find(x=>x.id===id); return e?nick({id,...e.data}):'?'; };
+    const moveBox = moves.length ? `<div style="margin-top:10px;background:#fff4e6;border-radius:8px;padding:8px 10px;font-size:13px"><b>店舗を移した人は、もう一方の店舗（${esc(others.join("・"))}）の分も一緒に公開します（${moves.length}件）</b>${moves.map(x=>`<div>${mNum(m)}/${x.d} ${esc(who(x.uid))}：${segsLab(x.beforeAll)} → ${segsLab(x.afterAll)}</div>`).join('')}<div class="muted" style="font-size:12px">ほかの人の${esc(others.join('・'))}の変更は公開しません</div></div>` : '';
     const notifyBox = again ? `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px"><input type="checkbox" id="notifyChk" checked style="margin-top:4px"> <span>シフトが変わったスタッフに、変わった日をLINEで知らせる<br><span class="muted" style="font-size:12px">今日以降の日だけ（欠勤にした日は送りません）。変更がない人には送りません</span></span></label>` : '';
-    if(!await ask(`${mLabel(m)}・${label}のシフトを${again?'再公開':'公開'}しますか？`, (again?`今の作成内容で、スタッフの「シフト表」の${label}のシフトを更新します。`:`公開すると、スタッフ全員が「シフト表」タブで${label}のシフトを見られるようになります。`+(st==='all'?'':'ほかの店舗には影響しません。'))+notifyBox, again?'再公開する':'公開する')) return;
+    if(!await ask(`${mLabel(m)}・${label}のシフトを${again?'再公開':'公開'}しますか？`, (again?`今の作成内容で、スタッフの「シフト表」の${label}のシフトを更新します。`:`公開すると、スタッフ全員が「シフト表」タブで${label}のシフトを見られるようになります。`+(st==='all'?'':'ほかの店舗には影響しません。'))+moveBox+notifyBox, again?'再公開する':'公開する')) return;
     const notify = again && !!$('#notifyChk')?.checked;
     await writeChain;
     try{ const r=await api('publish',{month:m, store:st==='all'?null:st, notify}); S.pub[m]=r.published; renderPubState();
-      toast(`${label}のシフトを${again?'再公開':'公開'}しました`+(notify?(r.notified?`（${r.notified}人にLINEで変更を知らせました）`:'（変更があった人はいませんでした）'):'')); }
+      toast(`${label}のシフトを${again?'再公開':'公開'}しました`+(r.moved?`（店舗を移した${r.moved}件はもう一方の店舗も公開）`:'')+(notify?(r.notified?`（${r.notified}人にLINEで変更を知らせました）`:'（変更があった人はいませんでした）'):'')); }
     catch(err){ toast(err.code==='forbidden'?'公開する権限がありません':'公開できませんでした'); }
   };
   $('#copyShift').onclick=async()=>{
