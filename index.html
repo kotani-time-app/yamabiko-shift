@@ -419,7 +419,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13a</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13b</div>
   </section>
 </main>
 
@@ -784,7 +784,9 @@ details.sd summary::-webkit-details-marker{display:none}
       for(const id of ids){
         const a=sc[d]?.[id]; if(isAbsent(a)) continue;
         const before=segSort(pl.filter(x=>x.uid===id)), after=segSort((Array.isArray(a)?a:[]).filter(g=>scope.includes(g.store)));
-        if(segKey(before)!==segKey(after)) out.push({d, uid:id, before, after});
+        // 表示は、その人のその日の出勤をすべての店舗で出す（京橋→嬉野に移した場合に「休み」と見えないように）
+        if(segKey(before)!==segKey(after)) out.push({d, uid:id, before, after,
+          beforeAll: segSort((pub.days?.[d]||[]).filter(x=>x.uid===id)), afterAll: segSort(Array.isArray(a)?a:[])});
       }
     }
     return out;
@@ -799,7 +801,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="ttl">⚠️ 公開されていない変更があります（${esc(label)}・${diff.length}件）</div>
       <div class="muted" style="font-size:12px">スタッフのシフト表には、まだ前に公開したシフトが出ています。カレンダーのオレンジ枠の日が、公開中のシフトと違う日です。</div>
       <details ${S.diffOpen?'open':''} id="diffDet"><summary style="margin-top:6px;cursor:pointer;font-weight:700">変更を見る（${diff.length}件）</summary>
-      <ul>${diff.map(x=>`<li data-gd="${x.d}"><b>${mNum(m)}/${x.d}(${WD[wd(m,x.d)]}) ${esc(who(x.uid))}</b><br><span class="was">${segsLab(x.before)}</span> → <span class="now">${segsLab(x.after)}</span></li>`).join('')}</ul></details>
+      <ul>${diff.map(x=>`<li data-gd="${x.d}"><b>${mNum(m)}/${x.d}(${WD[wd(m,x.d)]}) ${esc(who(x.uid))}</b><br><span class="was">${segsLab(x.beforeAll)}</span> → <span class="now">${segsLab(x.afterAll)}</span></li>`).join('')}</ul></details>
       <div class="btns"><button class="btn" id="revertBtn">公開中のシフトに戻す</button><button class="btn primary" id="republishBtn">再公開する</button></div>
     </div>`;
   }
@@ -936,7 +938,7 @@ details.sd summary::-webkit-details-marker{display:none}
                : (!home && a==='off') ? '<div class="busynote">所属店舗で「休み（外す）」に決定済み</div>'
                : isAbsent(a) ? `<div class="absnote">欠勤（予定：${a.absent.map(g=>`${storeSpan(g.store)} ${lab(g.s)}〜${lab(g.e)}`).join('・')||'—'}）${a.by?`・${esc(a.by)}が記録`:''}</div>` : '';
     const df=S.diff?.map.get(`${d}:${p.id}`);
-    const chgNote = df ? `<div class="chgnote">公開中：${segsLab(df.before)}<br>→ まだ公開していない変更があります</div>` : '';
+    const chgNote = df ? `<div class="chgnote">公開中：${segsLab(df.beforeAll)}<br>→ 作成中：${segsLab(df.afterAll)}（まだ公開していません）</div>` : '';
     return `<div class="person ${!home?'support':''} ${lock?'busy':''}" data-uid="${esc(p.id)}">
       <div class="top"><span class="nm">${sp?'<span class="suptag">応援</span>':other?'<span class="suptag" style="background:#8a7f78">他店</span>':''}<span class="nmtxt tap" data-act="cal">${esc(nick(p))}</span> <span style="font-weight:400;font-size:13px">${homeStores(p,m).map(storeSpan).join('・')}</span></span>${tag}</div>
       ${note}${chgNote}
