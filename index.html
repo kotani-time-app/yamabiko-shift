@@ -419,7 +419,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13b</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13c</div>
   </section>
 </main>
 
@@ -816,8 +816,10 @@ details.sd summary::-webkit-details-marker{display:none}
     if(!await ask(`${mLabel(m)}・${label}のシフトを、公開中のシフトに戻しますか？`,`公開してから変えた${diff.length}件を、公開中のシフト（スタッフが見ているシフト）と同じに戻します。戻した変更は元に戻せません。欠勤はそのまま残ります。`,'公開中のシフトに戻す')) return;
     for(const x of diff){
       const a=assignOf(m,x.d,x.uid);
-      const keep=(Array.isArray(a)?a:[]).filter(g=>!scope.includes(g.store));   // ほかの店舗の作成中の出勤はそのまま
-      const segs=[...keep, ...x.before];
+      // その人のその日は、公開済みのすべての店舗について公開中のシフトに戻す（京橋→嬉野に移した場合、嬉野の出勤も消して京橋に戻す）
+      const allPub=Object.keys(pub.stores||{});
+      const keep=(Array.isArray(a)?a:[]).filter(g=>!allPub.includes(g.store));   // まだ一度も公開していない店舗の作成中の出勤だけ残す
+      const segs=[...keep, ...x.beforeAll];
       setAssign(m, x.d, x.uid, segs.length ? segs : ((pub.offs?.[x.d]||[]).includes(x.uid) ? 'off' : null));
     }
     renderList(); toast(`${diff.length}件を公開中のシフトに戻しました`);
