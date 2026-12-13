@@ -89,6 +89,18 @@ textarea{min-height:70px;resize:vertical}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:2px;vertical-align:1px}
 .cal button.l1{background:#fdecea} .cal button.l2{background:#fffaf0} .cal button.l3{background:#f3faf6}
 .cal button.sel{outline:2px solid var(--ink);outline-offset:-1px}
+.cal button.chg{box-shadow:inset 0 0 0 2px #f08c00;position:relative}
+.cal button.chg::after{content:"変";position:absolute;right:1px;bottom:1px;font-size:8px;font-weight:700;color:#fff;background:#f08c00;border-radius:3px;padding:0 2px;line-height:12px}
+.cal button .pp.chgp{color:#d9480f;font-weight:700}
+.draftbar{background:#fff4e6;border:2px solid #f08c00;border-radius:var(--r);padding:12px 14px;margin-bottom:14px;font-size:14px}
+.draftbar .ttl{font-weight:700;color:#d9480f}
+.draftbar ul{list-style:none;margin:8px 0;padding:0;max-height:260px;overflow:auto}
+.draftbar li{padding:6px 4px;border-top:1px solid #ffd8a8;cursor:pointer}
+.draftbar li .was{color:var(--sub);text-decoration:line-through}
+.draftbar li .now{color:#d9480f;font-weight:700}
+.draftbar .btns{display:flex;gap:8px;margin-top:8px}
+.draftbar .btns .btn{flex:1;font-size:13px;padding-left:6px;padding-right:6px;white-space:nowrap}
+.chgnote{background:#fff4e6;border-left:3px solid #f08c00;border-radius:4px;padding:4px 8px;margin:4px 0;font-size:12px;color:#8a3b00}
 .cal button.sat .n{color:var(--sat)} .cal button.sun .n{color:var(--sun)}
 .pc{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:8px 0}
 .pc .wh{font-size:11px;text-align:center;color:var(--sub)}
@@ -286,6 +298,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <button id="lNext" aria-label="次の月">›</button>
     </div>
     <div class="chips" id="storeFilter" style="margin-bottom:12px"></div>
+    <div id="draftBanner"></div>
     <div class="card calcard">
       <div class="row" style="justify-content:space-between;margin-bottom:8px">
         <h2 style="margin:0">シフトカレンダー</h2>
@@ -406,7 +419,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-12d</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13a</div>
   </section>
 </main>
 
@@ -757,12 +770,63 @@ details.sd summary::-webkit-details-marker{display:none}
   function segsOf(m,d,uid){ const a=assignOf(m,d,uid); return Array.isArray(a)?a:[]; }
   // 欠勤：{ absent:[もとの出勤予定], by, at }。休み扱いで、精勤手当の判定のため勤怠システムへ送る
   const isAbsent=a=>!!a && typeof a==='object' && !Array.isArray(a) && Array.isArray(a.absent);
+  // ---- 公開中のシフトと、作成中（公開前）のシフトの違い ----
+  // scope：比べる店舗（公開済みの店舗だけ）。欠勤はシフト表にすぐ出るので「公開されていない変更」に数えない
+  function pubScope(m, st){ const ps=Object.keys(S.pub[m]?.stores||{}); return st==='all'?ps:ps.filter(s=>s===st); }
+  const segKey=v=>v.map(g=>`${g.store}${g.s}${g.e}`).join('|');
+  const segSort=v=>v.map(g=>({store:g.store,s:g.s,e:g.e})).sort((a,b)=>a.s.localeCompare(b.s)||a.store.localeCompare(b.store,'ja'));
+  function draftDiff(m, scope){
+    const pub=S.pub[m]; if(!pub || !scope.length) return [];
+    const sc=S.sched[m]?.days||{}, out=[];
+    for(let d=1; d<=daysIn(m); d++){
+      const pl=(pub.days?.[d]||[]).filter(x=>scope.includes(x.store));
+      const ids=new Set([...pl.map(x=>x.uid), ...Object.keys(sc[d]||{})]);
+      for(const id of ids){
+        const a=sc[d]?.[id]; if(isAbsent(a)) continue;
+        const before=segSort(pl.filter(x=>x.uid===id)), after=segSort((Array.isArray(a)?a:[]).filter(g=>scope.includes(g.store)));
+        if(segKey(before)!==segKey(after)) out.push({d, uid:id, before, after});
+      }
+    }
+    return out;
+  }
+  const segsLab=v=>v.length?v.map(g=>`${storeSpan(g.store)} ${lab(g.s)}〜${lab(g.e)}`).join('・'):'休み';
+  function renderDraftBanner(){
+    const m=S.listMonth, scope=pubScope(m,S.storeFilter), diff=S.diff?.list||[];
+    if(!diff.length){ $('#draftBanner').innerHTML=''; return; }
+    const who=id=>{ const e=S.all.find(x=>x.id===id); return e?nick({id,...e.data}):'?'; };
+    const label=S.storeFilter==='all'?scope.join('・'):S.storeFilter;
+    $('#draftBanner').innerHTML=`<div class="draftbar">
+      <div class="ttl">⚠️ 公開されていない変更があります（${esc(label)}・${diff.length}件）</div>
+      <div class="muted" style="font-size:12px">スタッフのシフト表には、まだ前に公開したシフトが出ています。カレンダーのオレンジ枠の日が、公開中のシフトと違う日です。</div>
+      <details ${S.diffOpen?'open':''} id="diffDet"><summary style="margin-top:6px;cursor:pointer;font-weight:700">変更を見る（${diff.length}件）</summary>
+      <ul>${diff.map(x=>`<li data-gd="${x.d}"><b>${mNum(m)}/${x.d}(${WD[wd(m,x.d)]}) ${esc(who(x.uid))}</b><br><span class="was">${segsLab(x.before)}</span> → <span class="now">${segsLab(x.after)}</span></li>`).join('')}</ul></details>
+      <div class="btns"><button class="btn" id="revertBtn">公開中のシフトに戻す</button><button class="btn primary" id="republishBtn">再公開する</button></div>
+    </div>`;
+  }
+  $('#draftBanner').addEventListener('toggle',e=>{ if(e.target.id==='diffDet') S.diffOpen=e.target.open; },true);
+  $('#draftBanner').addEventListener('click',async e=>{
+    const li=e.target.closest('[data-gd]'); if(li){ S.selDay=Number(li.dataset.gd); renderList(); $('#dayDetail').scrollIntoView({behavior:'smooth',block:'start'}); return; }
+    if(e.target.id==='republishBtn'){ $('#pubBtn').click(); return; }
+    if(e.target.id!=='revertBtn') return;
+    const m=S.listMonth, scope=pubScope(m,S.storeFilter), diff=draftDiff(m,scope), pub=S.pub[m];
+    if(!diff.length) return;
+    const label=S.storeFilter==='all'?scope.join('・'):S.storeFilter;
+    if(!await ask(`${mLabel(m)}・${label}のシフトを、公開中のシフトに戻しますか？`,`公開してから変えた${diff.length}件を、公開中のシフト（スタッフが見ているシフト）と同じに戻します。戻した変更は元に戻せません。欠勤はそのまま残ります。`,'公開中のシフトに戻す')) return;
+    for(const x of diff){
+      const a=assignOf(m,x.d,x.uid);
+      const keep=(Array.isArray(a)?a:[]).filter(g=>!scope.includes(g.store));   // ほかの店舗の作成中の出勤はそのまま
+      const segs=[...keep, ...x.before];
+      setAssign(m, x.d, x.uid, segs.length ? segs : ((pub.offs?.[x.d]||[]).includes(x.uid) ? 'off' : null));
+    }
+    renderList(); toast(`${diff.length}件を公開中のシフトに戻しました`);
+    await writeChain;
+  });
   // 応援可能店舗（店長だけが設定・閲覧できる）
   function supportStores(p,m){ const cur=S.settings.stores||[], home=homeStores(p,m); return (p.support||[]).filter(s=>cur.includes(s)&&!home.includes(s)); }
   function isSupport(p,m){ return S.storeFilter!=='all' && !homeStores(p,m).includes(S.storeFilter) && supportStores(p,m).includes(S.storeFilter); }
   function busyElsewhere(p,m,d){ return segsOf(m,d,p.id).filter(g=>g.store!==S.storeFilter); }
   function relevant(p,m,d){
-    if(S.storeFilter==='all') return true;
+    if(S.storeFilter==='all' || S.diff?.map.has(`${d}:${p.id}`)) return true;
     return homeStores(p,m).includes(S.storeFilter) || supportStores(p,m).includes(S.storeFilter) || segsOf(m,d,p.id).some(g=>g.store===S.storeFilter);
   }
   function wishOf(p,m,d){ return p.months?.[m]?.days?.[d] || ''; }
@@ -823,16 +887,18 @@ details.sd summary::-webkit-details-marker{display:none}
     $('#storeFilter').innerHTML=[...stores.map(s=>[s,s]),['all','全店舗']].map(([v,l])=>storeChip(v,l,S.storeFilter===v)).join('');
     const ppl=people();
     const inStoreM = p => S.storeFilter==='all' || homeStores(p,m).includes(S.storeFilter);
+    { const list=draftDiff(m, pubScope(m,S.storeFilter)); S.diff={list, map:new Map(list.map(x=>[`${x.d}:${x.uid}`,x])), days:new Set(list.map(x=>x.d))}; }
+    renderDraftBanner();
     // calendar
     let c=WD.map((w,i)=>`<div class="wh ${i===6?'sat':i===0?'sun':''}">${w}</div>`).join('');
     for(let i=0;i<wd(m,1);i++) c+='<div></div>';
     for(let d=1;d<=n;d++){
-      const ents=[]; for(const p of ppl) for(const g of segsOf(m,d,p.id)) if(S.storeFilter==='all'||g.store===S.storeFilter) ents.push({name:nick(p), ...g});
+      const ents=[]; for(const p of ppl) for(const g of segsOf(m,d,p.id)) if(S.storeFilter==='all'||g.store===S.storeFilter) ents.push({name:nick(p), chg:S.diff.map.has(`${d}:${p.id}`), ...g});
       ents.sort((a,b)=>a.s.localeCompare(b.s)); const work=new Set(ents.map(x=>x.name)).size;
       const avail=ppl.filter(p=>inStoreM(p)&&['any','time'].includes(kind(wishOf(p,m,d)))).length;
       const sup=S.storeFilter==='all'?0:ppl.filter(p=>isSupport(p,m)&&['any','time'].includes(kind(wishOf(p,m,d)))&&!segsOf(m,d,p.id).length).length;
       const w=wd(m,d); const lv=work===0?(avail?'l1':''):work<=1?'l2':'l3';
-      c+=`<button data-d="${d}" class="${lv} ${dcls(m,d)} ${d===S.selDay?'sel':''}"><span class="hd"><span class="n">${d}</span><span class="a">${isClosed(m,d,S.storeFilter)?'休業':`可${avail}${sup?`<b class="supn">+${sup}</b>`:''}`}</span></span>${ents.map(x=>`<span class="pp">${S.storeFilter==='all'?`<i class="dot" style="background:${storeColor(x.store)}"></i>`:''}${esc(x.name)}</span><span class="tt">${labShort(x.s)}-${labShort(x.e)}</span>`).join('')}</button>`;
+      c+=`<button data-d="${d}" class="${lv} ${dcls(m,d)} ${d===S.selDay?'sel':''} ${S.diff.days.has(d)?'chg':''}"><span class="hd"><span class="n">${d}</span><span class="a">${isClosed(m,d,S.storeFilter)?'休業':`可${avail}${sup?`<b class="supn">+${sup}</b>`:''}`}</span></span>${ents.map(x=>`<span class="pp ${x.chg?'chgp':''}">${S.storeFilter==='all'?`<i class="dot" style="background:${storeColor(x.store)}"></i>`:''}${esc(x.name)}</span><span class="tt">${labShort(x.s)}-${labShort(x.e)}</span>`).join('')}</button>`;
     }
     $('#cal').innerHTML=c;
     $('#storeKey').innerHTML = S.storeFilter==='all' ? stores.map(s=>`<span><i class="dot" style="background:${storeColor(s)}"></i>${esc(s)}</span>`).join('') : '';
@@ -869,9 +935,11 @@ details.sd summary::-webkit-details-marker{display:none}
     const note = lock ? `<div class="busynote">${busy.map(g=>`${storeSpan(g.store)}で出勤 ${lab(g.s)}〜${lab(g.e)}`).join('・')}<br>所属店舗の出勤を調整すれば入れます（店長同士で相談）</div>`
                : (!home && a==='off') ? '<div class="busynote">所属店舗で「休み（外す）」に決定済み</div>'
                : isAbsent(a) ? `<div class="absnote">欠勤（予定：${a.absent.map(g=>`${storeSpan(g.store)} ${lab(g.s)}〜${lab(g.e)}`).join('・')||'—'}）${a.by?`・${esc(a.by)}が記録`:''}</div>` : '';
+    const df=S.diff?.map.get(`${d}:${p.id}`);
+    const chgNote = df ? `<div class="chgnote">公開中：${segsLab(df.before)}<br>→ まだ公開していない変更があります</div>` : '';
     return `<div class="person ${!home?'support':''} ${lock?'busy':''}" data-uid="${esc(p.id)}">
       <div class="top"><span class="nm">${sp?'<span class="suptag">応援</span>':other?'<span class="suptag" style="background:#8a7f78">他店</span>':''}<span class="nmtxt tap" data-act="cal">${esc(nick(p))}</span> <span style="font-weight:400;font-size:13px">${homeStores(p,m).map(storeSpan).join('・')}</span></span>${tag}</div>
-      ${note}
+      ${note}${chgNote}
       ${lock?'':`<div class="dec ${segs.length||isAbsent(a)?'three':''}"><button data-act="work" class="${segs.length?'on work':''}">出勤</button><button data-act="rest" class="${a==='off'?'on rest':''}">休み（外す）</button>${segs.length||isAbsent(a)?`<button data-act="absent" class="${isAbsent(a)?'on absent':''}">${isAbsent(a)?'欠勤（取消）':'欠勤'}</button>`:''}</div>`}
       ${segs.length&&!lock?`<div class="segs">${segs.map((g,i)=>`<div class="sg" data-i="${i}" style="--sc:${storeColor(g.store)}">
           <select data-f="store">${stores.map(s=>`<option ${s===g.store?'selected':''} style="color:${storeColor(s)}">${esc(s)}</option>`).join('')}</select>
@@ -882,6 +950,7 @@ details.sd summary::-webkit-details-marker{display:none}
   }
   // この日に表示する人：この店舗で出勤が決まっている人、またはこの日に出勤可能の希望を出している人
   function shownOnDay(p,m,d){
+    if(S.diff?.map.has(`${d}:${p.id}`)) return true;   // 公開中のシフトから変えた人は必ず出す
     const here=segsOf(m,d,p.id).some(g=>S.storeFilter==='all'||g.store===S.storeFilter);
     if(here) return true;
     const a=assignOf(m,d,p.id); if(isAbsent(a) && a.absent.some(g=>S.storeFilter==='all'||g.store===S.storeFilter)) return true;
@@ -905,6 +974,7 @@ details.sd summary::-webkit-details-marker{display:none}
     const ppl=all.filter(p=>shownOnDay(p,m,d));
     const hidden=all.length-ppl.length;
     const rank=p=>{ const a=assignOf(m,d,p.id);
+      if(S.diff?.map.has(`${d}:${p.id}`) && !segsOf(m,d,p.id).some(g=>S.storeFilter==='all'||g.store===S.storeFilter) && !isAbsent(a)) return 3;   // 公開中は出勤→今は外した人
       if(isSupport(p,m)) return segsOf(m,d,p.id).some(g=>g.store===S.storeFilter)?0:5;
       if(Array.isArray(a)&&a.some(g=>S.storeFilter==='all'||g.store===S.storeFilter))return 0;
       if(isAbsent(a)) return a.absent.some(g=>S.storeFilter==='all'||g.store===S.storeFilter)?2:3; return a==='off'?3:1; };
@@ -1134,8 +1204,8 @@ details.sd summary::-webkit-details-marker{display:none}
     const m=S.listMonth, n=daysIn(m), pub=S.pub[m], sc=S.sched[m], st=S.storeFilter, ps=pub?.stores||{};
     const stores=S.settings.stores||[];
     const line=s=>{ const x=ps[s]; if(!x) return `<div>${storeSpan(s)}：<b>未公開</b></div>`;
-      const changed=sc?.updatedAt && sc.updatedAt>x.at;
-      return `<div>${storeSpan(s)}：公開済み（${x.byName?esc(x.byName)+'が':''}${fmtAt(x.at)}に公開）${changed?' <span class="badge warn">公開後に変更あり</span>':''}</div>`; };
+      const changed=draftDiff(m,[s]).length;
+      return `<div>${storeSpan(s)}：公開済み（${x.byName?esc(x.byName)+'が':''}${fmtAt(x.at)}に公開）${changed?` <span class="badge warn">公開されていない変更 ${changed}件</span>`:''}</div>`; };
     const targets = st==='all' ? stores : [st];
     $('#pubState').innerHTML = targets.map(line).join('') + '<div style="margin-top:6px">店舗ごとに公開できます。上の店舗ボタンで切り替えてください。</div>';
     const label = st==='all' ? '全店舗' : st;
