@@ -209,6 +209,8 @@ details.sd summary::-webkit-details-marker{display:none}
 .day.closed{opacity:.55;background:#f1ece7}
 .day.closed .closedmsg{font-size:13px;color:#6b625c;padding:6px 0}
 .dec.three{grid-template-columns:1fr 1fr 1fr}
+.dec button.arm,.addseg.arm,.x.arm{background:#f08c00 !important;color:#fff !important;border-color:#f08c00 !important;font-weight:700}
+.x.arm{font-size:11px;width:auto;padding:0 6px}
 .dec button.on.absent{background:#b23a2e;color:#fff;border-color:#b23a2e}
 .absnote{font-size:13px;color:#b23a2e;background:#fdecea;border-radius:8px;padding:6px 8px;margin-top:6px}
 .pline.absline{color:#8a7f78}
@@ -419,7 +421,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-13e</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-22a</div>
   </section>
 </main>
 
@@ -722,6 +724,10 @@ details.sd summary::-webkit-details-marker{display:none}
   // ---------- サーバー通信 ----------
   class ApiError extends Error{ constructor(code){ super(code); this.code=code; } }
   async function api(action, payload={}){
+    if(!DEV){   // ログインの期限切れ：送る前にログインし直す（作成中の変更は端末に残してあり、ログイン後に保存し直す）
+      const exp=liff.getDecodedIDToken?.()?.exp;
+      if(exp && exp*1000 < Date.now()+30000){ liff.login({redirectUri:location.href}); throw new ApiError('relogin'); }
+    }
     const idToken = DEV || liff.getIDToken();
     let r;
     try{ r = await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,idToken,...payload})}); }
@@ -756,12 +762,35 @@ details.sd summary::-webkit-details-marker{display:none}
     const sc = S.sched[m] = S.sched[m] || {days:{}};
     sc.days=sc.days||{}; sc.days[d]=sc.days[d]||{}; sc.days[d][uid]=val; sc.updatedAt=new Date().toISOString();
     S.pending=S.pending||{}; S.pending[m]=(S.pending[m]||0)+1;
+    const item=pq.add({m,d,uid,val});
     writeChain = writeChain.then(async()=>{
-      try{ await api('assign',{month:m, day:d, uid, val}); }
-      catch(e){ toast('保存できませんでした。通信状況を確認してください'); }
+      try{ await api('assign',{month:m, day:d, uid, val}); pq.done(item.id); }
+      catch(e){
+        if(e.code==='relogin') return;   // ログインし直したあとで保存し直す（端末に残してある）
+        if(e.code==='network') toast('保存できませんでした。通信が戻ったら自動で保存し直します');
+        else { pq.done(item.id); toast('保存できませんでした。開き直して確認してください'); }
+      }
       finally{ S.pending[m]--; }
     });
   }
+  // まだサーバーに保存できていない変更（ログインの期限切れ・通信切れで消えないよう端末に残す）
+  const pq={
+    KEY:'yamabikoPendingAssign',
+    all(){ try{ return JSON.parse(localStorage.getItem(this.KEY)||'[]'); }catch{ return []; } },
+    save(v){ try{ localStorage.setItem(this.KEY, JSON.stringify(v)); }catch{} },
+    add(x){ const it={...x, id:Date.now()+'-'+Math.random().toString(36).slice(2,7), uidMe:S.uid}; this.save([...this.all(), it]); return it; },
+    done(id){ this.save(this.all().filter(x=>x.id!==id)); },
+  };
+  async function replayPending(){
+    const list=pq.all().filter(x=>x.uidMe===S.uid); if(!list.length) return;
+    let ok=0;
+    for(const x of list){
+      try{ await api('assign',{month:x.m, day:x.d, uid:x.uid, val:x.val}); pq.done(x.id); ok++; }
+      catch(e){ if(e.code==='relogin'||e.code==='network') return; pq.done(x.id); }
+    }
+    if(ok) toast(`保存できていなかった変更（${ok}件）を保存しました`);
+  }
+  window.addEventListener('online',()=>{ if(S.ready && S.admin) replayPending().then(()=>loadAdmin(S.listMonth,true)); });
   function people(){ return S.all.map(r=>({id:r.id,...r.data})).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ja')); }
   function editorName(id){ const e=S.all.find(x=>x.id===id); return e?nick({id,...e.data}):'店長'; }
   function nick(p){ return (S.settings.nicknames||{})[p.id] || p.name || '?'; }
@@ -855,6 +884,21 @@ details.sd summary::-webkit-details-marker{display:none}
     const uid=row.dataset.uid, m=S.listMonth, d=S.selDay, p=people().find(x=>x.id===uid);
     const act=e.target.closest('[data-act]')?.dataset.act; if(!act) return;
     if(act==='cal'){ openStaffDlg(uid); return; }
+    // 公開後のシフトの変更は 2回タップ（誤タップ防止）。1回目で「もう一度タップ」と出し、4秒以内にもう一度タップで変更
+    const btn=e.target.closest('[data-act]');
+    if(['work','rest','add','del'].includes(act) && Object.keys(S.pub[m]?.stores||{}).length){
+      const cur0=assignOf(m,d,uid);
+      const noop = act==='work' && Array.isArray(cur0);
+      const key=`${d}:${uid}:${act}:${btn.closest('[data-i]')?.dataset.i??''}`;
+      if(!noop && !(S.arm?.key===key && Date.now()-S.arm.t<4000)){
+        if(S.arm?.el){ S.arm.el.classList.remove('arm'); S.arm.el.innerHTML=S.arm.html; }
+        S.arm={key, t:Date.now(), el:btn, html:btn.innerHTML};
+        btn.classList.add('arm'); btn.innerHTML = act==='del' ? '確定？' : 'もう一度タップ';
+        clearTimeout(S.armT); S.armT=setTimeout(()=>{ if(S.arm?.el===btn){ btn.classList.remove('arm'); btn.innerHTML=S.arm.html; S.arm=null; } },4000);
+        return;
+      }
+      S.arm=null; clearTimeout(S.armT);
+    }
     if(row.closest('#dayResults') && act==='work') S.daySearch='';
     const cur=assignOf(m,d,uid);
     if(act==='work'){ if(Array.isArray(cur)) return; setAssign(m,d,uid,[defaultSeg(p,m,d)]); }   // 出勤中に押しても解除しない（誤タップ防止）。解除は ✕ か「休み」で
@@ -1440,6 +1484,7 @@ details.sd summary::-webkit-details-marker{display:none}
     const r=await api('boot', claim?{claim}:{});
     S.uid=r.uid; S.role=r.role; S.lineName=r.lineName; S.settings={...DEFAULTS,...r.settings}; S.mine=r.mine;
     S.ready=true; updateRole();
+    if(S.admin) await replayPending().catch(()=>{});
     $('#hdrStore').textContent=(S.settings.stores||[]).join('・');
     loadDraft(); if(!S.draft.name) S.draft.name=r.lineName||'';
     if(claim && S.isOwner) { status('オーナーとして登録しました。このあとは普通のリンクから開いてください。','ok'); history.replaceState(null,'',location.pathname); }
