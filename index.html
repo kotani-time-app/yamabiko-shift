@@ -421,7 +421,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-22a</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-22b</div>
   </section>
 </main>
 
@@ -724,17 +724,20 @@ details.sd summary::-webkit-details-marker{display:none}
   // ---------- サーバー通信 ----------
   class ApiError extends Error{ constructor(code){ super(code); this.code=code; } }
   async function api(action, payload={}){
-    if(!DEV){   // ログインの期限切れ：送る前にログインし直す（作成中の変更は端末に残してあり、ログイン後に保存し直す）
-      const exp=liff.getDecodedIDToken?.()?.exp;
-      if(exp && exp*1000 < Date.now()+30000){ liff.login({redirectUri:location.href}); throw new ApiError('relogin'); }
-    }
     const idToken = DEV || liff.getIDToken();
     let r;
     try{ r = await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,idToken,...payload})}); }
     catch{ throw new ApiError('network'); }
     const j = await r.json().catch(()=>({error:'server_error'}));
-    if(r.status===401 && !DEV){ try{ liff.logout(); }catch{} liff.login({redirectUri:location.href}); throw new ApiError('relogin'); }
+    if(r.status===401 && !DEV){
+      // ログインし直す。ただし2分以内に一度し直していたら、くり返さない（ログインのくり返しで開けなくなるのを防ぐ）
+      let last=0; try{ last=Number(sessionStorage.getItem('reloginAt')||0); }catch{}
+      if(Date.now()-last < 120000){ status('LINEのログインを確認できませんでした。LINEアプリを一度閉じてから、もう一度開いてください。'); throw new ApiError('relogin_failed'); }
+      try{ sessionStorage.setItem('reloginAt', String(Date.now())); }catch{}
+      try{ liff.logout(); }catch{} liff.login({redirectUri:location.href}); throw new ApiError('relogin');
+    }
     if(!r.ok) throw new ApiError(j.error||'server_error');
+    try{ sessionStorage.removeItem('reloginAt'); }catch{}
     return j;
   }
   function editingDay(){ const t=document.activeElement?.tagName; return (t==='SELECT'||t==='INPUT') && $('#dayDetail').contains(document.activeElement); }
@@ -766,7 +769,7 @@ details.sd summary::-webkit-details-marker{display:none}
     writeChain = writeChain.then(async()=>{
       try{ await api('assign',{month:m, day:d, uid, val}); pq.done(item.id); }
       catch(e){
-        if(e.code==='relogin') return;   // ログインし直したあとで保存し直す（端末に残してある）
+        if(e.code==='relogin'||e.code==='relogin_failed') return;   // ログインし直したあとで保存し直す（端末に残してある）
         if(e.code==='network') toast('保存できませんでした。通信が戻ったら自動で保存し直します');
         else { pq.done(item.id); toast('保存できませんでした。開き直して確認してください'); }
       }
@@ -786,7 +789,7 @@ details.sd summary::-webkit-details-marker{display:none}
     let ok=0;
     for(const x of list){
       try{ await api('assign',{month:x.m, day:x.d, uid:x.uid, val:x.val}); pq.done(x.id); ok++; }
-      catch(e){ if(e.code==='relogin'||e.code==='network') return; pq.done(x.id); }
+      catch(e){ if(['relogin','relogin_failed','network'].includes(e.code)) return; pq.done(x.id); }
     }
     if(ok) toast(`保存できていなかった変更（${ok}件）を保存しました`);
   }
@@ -1492,7 +1495,7 @@ details.sd summary::-webkit-details-marker{display:none}
     setView(S.view);
   }
   setView('submit'); $('#saveBar').classList.add('hide');
-  boot().catch(e=>{ if(e?.code!=='relogin') status('読み込みに失敗しました。通信状況を確認して、開き直してください。'); });
+  boot().catch(e=>{ if(e?.code!=='relogin' && e?.code!=='relogin_failed') status('読み込みに失敗しました。通信状況を確認して、開き直してください。'); });
 })();
 </script>
 <dialog id="askDlg"></dialog>
