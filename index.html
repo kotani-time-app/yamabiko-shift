@@ -338,7 +338,6 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin:12px 0 6px">LINEで公開のお知らせを送る（<span id="lineStoreName"></span>）</div>
       <div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
         <a class="btn line" id="lineShift1" target="_blank" rel="noopener">LINEで送る（シフト公開のお知らせ）</a>
-        <button class="btn" id="copyShift">シフト表をテキストでコピー</button>
       </div>
     </div>
     <div class="card">
@@ -421,7 +420,7 @@ details.sd summary::-webkit-details-marker{display:none}
       <div class="muted" style="margin-top:8px">締切までは提出後も変更できます。締切を過ぎると、提出済みの希望は変更できなくなります（未提出の人は締切後も提出できます）。</div>
     </div>
     <button class="btn primary" id="saveSettings">設定を保存</button>
-    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-22b</div>
+    <div class="muted" style="text-align:center;margin-top:16px">アプリの版：2026-12-30a</div>
   </section>
 </main>
 
@@ -1293,9 +1292,6 @@ details.sd summary::-webkit-details-marker{display:none}
     try{ const r=await api('publish',{month:m, store:st==='all'?null:st, notify}); S.pub[m]=r.published; renderList();
       toast(`${label}のシフトを${again?'再公開':'公開'}しました`+(r.moved?`（店舗を移した${r.moved}件はもう一方の店舗も公開）`:'')+(notify?(r.notified?`（${r.notified}人にLINEで変更を知らせました）`:'（変更があった人はいませんでした）'):'')); }
     catch(err){ toast(err.code==='forbidden'?'公開する権限がありません':'公開できませんでした'); }
-  };
-  $('#copyShift').onclick=async()=>{
-    const m=S.listMonth; try{ await navigator.clipboard.writeText(shiftText(m,S.storeFilter,1,daysIn(m))); toast('コピーしました。LINEに貼り付けて送れます'); }catch{ toast('コピーできませんでした'); }
   };
   $('#lockBtn').onclick=async()=>{
     const lockedMap={...(S.settings.locked||{})}; const m=S.listMonth;
