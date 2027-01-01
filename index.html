@@ -318,7 +318,7 @@ details.sd summary::-webkit-details-marker{display:none}
     </div>
     <div class="card">
       <h2>遅刻・欠勤チェック（月16日以上出勤のアルバイト）</h2>
-      <div class="muted" style="margin-bottom:8px">勤怠給料システムの出勤打刻と、このアプリのシフト開始時刻を比べています。1分でも遅れたら遅刻です。遅刻が1回でもあると、出勤手当は付きません。</div>
+      <div class="muted" style="margin-bottom:8px">勤怠給料システムの出勤打刻と、このアプリのシフト開始時刻を比べています。1分でも遅れたら遅刻です。欠勤にした日と、退勤予定の時刻までに出勤の打刻がなかった日は欠勤です。遅刻・欠勤が1回でもあると、出勤手当は付きません。</div>
       <div id="lateBox" class="muted">読み込み中…</div>
       <button class="btn small" id="lateReload" style="margin-top:8px">最新の情報に更新</button>
     </div>
@@ -1070,11 +1070,13 @@ details.sd summary::-webkit-details-marker{display:none}
     list.sort((a,b)=>(b.late.length+(b.absent||[]).length)-(a.late.length+(a.absent||[]).length)||b.days-a.days);
     const unlinked=list.filter(k=>!k.uid).length;
     $('#lateBox').innerHTML = !list.length ? `${mLabel(S.listMonth)}は、まだ${min}日以上出勤したアルバイトがいません。`
-      : list.map(k=>{ const p=S.all.find(x=>x.id===k.uid); const nm=p?nick(p):k.name;
+      : list.map(k=>{ const p=S.all.find(x=>x.id===k.uid);
+          // シフト側の名前・ニックネームがなければ勤怠システムの名前。違うときは勤怠システムの名前も添える
+          const sn=p?((S.settings.nicknames||{})[p.id]||p.name||''):''; const nm=sn&&sn!==k.name?`${sn}（${k.name}）`:(sn||k.name||'?');
           const ab=k.absent||[], bad=k.late.length+ab.length;
           const badge=!k.uid?'<span class="badge warn">シフト未連携</span>':bad?`<span class="badge lock">${[k.late.length?`遅刻${k.late.length}回`:'',ab.length?`欠勤${ab.length}回`:''].filter(Boolean).join('・')}・手当なし</span>`:'<span class="badge ok">遅刻・欠勤なし・手当対象</span>';
           return `<div class="lrow"><div class="top"><span><b>${esc(nm)}</b> <span class="muted">${esc(k.store)}・${k.days}日出勤</span></span>${badge}</div>
-            ${k.late.length||ab.length?`<ul>${k.late.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} ${hm(x.start)}開始 → ${hm(x.clockIn)}出勤（${x.minutes}分）</li>`).join('')}${ab.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} 欠勤</li>`).join('')}</ul>`:''}
+            ${k.late.length||ab.length?`<ul>${k.late.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} ${hm(x.start)}開始 → ${hm(x.clockIn)}出勤（${x.minutes}分）</li>`).join('')}${ab.map(x=>`<li>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} 欠勤${x.kind==='noPunch'?'（出勤の打刻なし）':''}</li>`).join('')}</ul>`:''}
             ${!k.uid?'<div class="muted">設定の「勤怠給料システムとの紐付け」で結びつけると判定できます</div>':''}</div>`; }).join('')
         + (unlinked?`<div class="muted" style="margin-top:6px">※シフト未連携の${unlinked}人は遅刻を判定できません</div>`:'');
   }

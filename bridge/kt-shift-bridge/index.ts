@@ -86,15 +86,26 @@ Deno.serve(async (req) => {
       // 打刻は前後に少し広めに取り、勤務日で絞る
       const from = new Date(Date.parse(start + "T08:00:00+09:00")).toISOString();
       const to = new Date(Date.parse(end + "T08:00:00+09:00")).toISOString();
-      const [staffQ, evQ, lateQ, leaveQ, setQ, absQ] = await Promise.all([
+      const [staffQ, evQ, lateQ, leaveQ, setQ, absQ, endQ] = await Promise.all([
         db.from("kotani_staff").select("id,name,store_name,employment_type,active"),
         db.from("attendance_events").select("kotani_staff_id,event_at").eq("event_type", "clock_in").is("voided_at", null).gte("event_at", from).lt("event_at", to),
         db.from("kt_lateness").select("*").gte("work_date", start).lt("work_date", end),
         db.from("kt_leave_records").select("staff_id,leave_date,leave_type").eq("leave_type", "annual").gte("leave_date", start).lt("leave_date", end),
         db.from("kt_payroll_settings").select("bonus_min_days,bonus_employment_type,bonus_count_annual_leave,bonus_amount").eq("id", 1).maybeSingle(),
         db.from("kt_shift_absences").select("kotani_staff_id,work_date,store_name").gte("work_date", start).lt("work_date", end),
+        db.from("kt_shift_starts").select("kotani_staff_id,work_date,end_at").gte("work_date", start).lt("work_date", end),
       ]);
-      for (const q of [staffQ, evQ, lateQ, leaveQ, absQ]) if (q.error) throw q.error;
+      for (const q of [staffQ, evQ, lateQ, leaveQ, absQ, endQ]) if (q.error) throw q.error;
+      // 打刻なしの欠勤: 退勤予定（end_at。なければ勤務日の終わり＝翌朝 8:00）を過ぎても出勤の打刻がない日（勤怠側と同じ判定）
+      const endOf = new Map((endQ.data ?? []).map((r) => [`${r.kotani_staff_id}|${r.work_date}`, r.end_at as string | null]));
+      const endMs = (r: any) => {
+        const e = endOf.get(`${r.kotani_staff_id}|${r.work_date}`);
+        if (e) return Date.parse(e);
+        const next = new Date(Date.parse(r.work_date + "T00:00:00Z") + 86400e3).toISOString().slice(0, 10);
+        return Date.parse(next + "T08:00:00+09:00");
+      };
+      const isNoPunch = (r: any) => !r.first_clock_in || Date.parse(r.first_clock_in) >= endMs(r);
+      const nowMs = Date.now();
       const days = new Map<string, Set<string>>();
       for (const e of evQ.data ?? []) {
         const d = businessDate(e.event_at); if (d < start || d >= end) continue;
@@ -104,16 +115,21 @@ Deno.serve(async (req) => {
       if (s.bonus_count_annual_leave) for (const l of leaveQ.data ?? []) {
         if (!days.has(l.staff_id)) days.set(l.staff_id, new Set()); days.get(l.staff_id)!.add(l.leave_date);
       }
-      const today = businessDate(new Date().toISOString());
       const result = (staffQ.data ?? []).map((st) => {
         const mine = (lateQ.data ?? []).filter((r) => r.kotani_staff_id === st.id);
+        const marked = (absQ.data ?? []).filter((r) => r.kotani_staff_id === st.id).map((r) => ({ date: r.work_date, store: r.store_name, kind: "marked" }));
+        const markedDays = new Set(marked.map((a) => a.date));
+        const noPunch = mine.filter((r) => endMs(r) <= nowMs && isNoPunch(r) && !markedDays.has(r.work_date))
+          .map((r) => ({ date: r.work_date, store: r.store_name, kind: "noPunch" }));
         return {
           id: st.id, name: st.name, store: st.store_name, type: st.employment_type, active: st.active,
           days: days.get(st.id)?.size ?? 0,
           scheduled: mine.length,
-          late: mine.filter((r) => r.is_late).map((r) => ({ date: r.work_date, start: r.start_at, clockIn: r.first_clock_in, minutes: r.late_minutes, store: r.store_name })),
-          noPunch: mine.filter((r) => !r.first_clock_in && r.work_date < today).map((r) => r.work_date),
-          absent: (absQ.data ?? []).filter((r) => r.kotani_staff_id === st.id).map((r) => ({ date: r.work_date, store: r.store_name })).sort((a, b) => a.date.localeCompare(b.date)),
+          // 退勤予定より後の出勤は遅刻ではなく欠勤（打刻なし）に数える
+          late: mine.filter((r) => r.is_late && !isNoPunch(r)).map((r) => ({ date: r.work_date, start: r.start_at, clockIn: r.first_clock_in, minutes: r.late_minutes, store: r.store_name })),
+          noPunch: noPunch.map((a) => a.date),
+          // 欠勤 = 店長が欠勤にした日（kind: marked）+ 打刻なしの欠勤（kind: noPunch）
+          absent: [...marked, ...noPunch].sort((a, b) => a.date.localeCompare(b.date)),
         };
       });
       return json({ staff: result, rule: { minDays: s.bonus_min_days, type: s.bonus_employment_type, amount: s.bonus_amount } });
